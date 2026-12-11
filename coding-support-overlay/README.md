@@ -22,9 +22,13 @@ Overlay displays streamed response
 3. Type: **"Install from VSIX"**
 4. Select:
    ```
-   AI-Support-Coding/cursor-extension/coding-support-bridge-1.0.11.vsix
+   AI-Support-Coding/cursor-extension/coding-support-bridge-1.0.14.vsix
    ```
 5. **Reload** Cursor when prompted
+
+Bridge 1.0.14 creates a per-install token at `~/.coding-support-bridge/token`
+(mode `0600`). Overlay **1.0.17+** reads it automatically; keep both updated, or
+the Bridge will reject unauthenticated local calls with HTTP 401.
 
 ---
 
@@ -78,10 +82,26 @@ Reopen the in-app setup anytime via **Settings → 🔑 Provider Setup**.
 <summary>Anthropic Claude</summary>
 
 - **Api Key**: `sk-ant-...` *(from console.anthropic.com)*
-- **Provider**: `openai` *(Claude SDK uses OpenAI format via proxy)*
-- **Model**: `claude-3-5-sonnet-20241022`
-- **Vision Supported**: `✓`
+- **Provider**: `openai` — requires an OpenAI-compatible gateway (9Router or a
+  proxy). The app calls `/chat/completions`; a direct Anthropic API key is not a
+  supported native transport.
+- **Base URL**: your gateway URL
+- **Model**: model ID exposed by that gateway
+- **Vision Supported**: `✓` when the model supports images
 </details>
+
+### Dedicated vision model (optional)
+
+- **Model**: used for text (coding chat, follow-ups, Meeting text).
+- **Model cho ảnh (Vision)**: used only when an image is attached. Leave it
+  empty to use the main model.
+- **Dự phòng cho ảnh**: optional second vision model.
+- Fallback order is **Vision → Vision fallback → main model**. All candidates
+  reuse the same API key, provider and Base URL; no second key is needed.
+- Test Connection sends a real 1×1 PNG to each configured vision model. A
+  failing vision route is reported as a warning, the text configuration is
+  still saved, and runtime falls back automatically. Removing a broken vision
+  model (or setting it to the main model) avoids the extra probe delay.
 
 ---
 
@@ -102,13 +122,21 @@ The overlay appears and shows connection status. If connected, you'll see the mo
 | Action | Shortcut / Button |
 |--------|-------------------|
 | Capture screen + ask AI | Click **Coding Support** or press **⌘⇧S** |
+| Stop a running capture/answer | Click the red **Dừng** button (request timeout 180s) |
+| Follow-up question | Type in input box, press **Enter**; recent context is sent text-only |
+| Attach the last screenshot to one follow-up | Tick **Dùng ảnh này** above the input |
+| Remove the cached screenshot | Click **Bỏ** on the image chip above the input |
+| Paste code from clipboard | Click **📋** in the follow-up row |
+| Use exact editor code | Click **📄** to load the Cursor selection/code + diagnostics |
+| Choose capture display | **Settings → Màn hình chụp** (multi-monitor) |
+| Annotate a region | **Annotate** → draw → **Done** (full-display editor) |
 | Thu gọn thành thanh nhỏ | **Thu gọn** → bấm mũi tên để mở rộng |
 | Ẩn hoàn toàn / hiện lại | **⌘⇧H** |
 | Thoát hẳn ứng dụng | **✕ Thoát** (not the Hide button) |
 | Quit the entire app | **✕ Thoát** (not the Hide button) |
-| Follow-up question | Type in input box, press **Enter** |
 | Reset chat session | Click reset icon (↺) |
 | Customize default prompt | Click settings icon (⚙) |
+| Clear local chat/screenshots | **Settings → Xoá lịch sử chat & ảnh chụp tạm** |
 
 ---
 
@@ -140,6 +168,10 @@ MEETING_STT_BACKEND=speechmatics
 SPEECHMATICS_API_KEY=your_own_key
 SPEECHMATICS_MODEL=enhanced
 SPEECHMATICS_REGION=global
+# Enhanced only; Melia 1 không hỗ trợ custom dictionary.
+# SPEECHMATICS_ADDITIONAL_VOCAB=MyCompany|my company,MyProduct,ServiceName
+# full = ~790 English terms (Java-interview focused); core = backend/Java/DB/system design/patterns only.
+# SPEECHMATICS_VOCAB_PROFILE=full
 ```
 
 Sau khi sửa, **Kết thúc Meeting → Thoát overlay → mở lại bằng `npm start`**.
@@ -168,13 +200,21 @@ Switching can take several seconds, especially under the two-session quota; it i
 not an instantaneous bilingual model. Auto is not offered; saved Auto becomes Vietnamese.
 
 Microphone capture uses **AudioWorklet / 50ms PCM frames**, not ScriptProcessor.
-Enhanced uses `max_delay=1.5`, server silence endpointing at 1.4s and a small IT
-dictionary. Word-level finals are assembled into turns before persistence/AI; partials
-remain replaceable previews. Long monologues split at ~30s or ~1600 characters.
-Answer waits for confirmed coverage and streams decoded LLM text as it arrives.
-Optional `SPEECHMATICS_MODEL=melia-1` stays multilingual with vi/en hints; its dropdown
-controls answer language and client VAD supplies endpointing. It does not accept
-Enhanced-only dictionary/max_delay settings. No accuracy/latency guarantee is implied.
+Enhanced uses `max_delay=1.5`, server silence endpointing at 1.4s and a built-in
+**English** IT/software dictionary (TypeScript, Kubernetes, PostgreSQL, CI/CD,
+microservices, Spring Boot, CQRS, RAG, etc.). It is intentionally English-only:
+the audio is Vietnamese with English technical words. Add your own terms with
+`SPEECHMATICS_ADDITIONAL_VOCAB=MyCompany|my company,MyProduct`. The custom
+dictionary is Enhanced-only; Speechmatics Melia 1 does not support it. Use
+`SPEECHMATICS_VOCAB_PROFILE=full` (default, ~790 terms) or `core` (smaller backend/Java/DB set
+focused on backend/Java/DB/system design/patterns) if first-session
+initialization feels slow. The provider caches identical dictionaries. Word-level finals are assembled into turns
+before persistence/AI; partials remain replaceable previews. Long monologues split
+at ~30s or ~1600 characters. Answer waits for confirmed coverage and streams
+decoded LLM text as it arrives. Optional `SPEECHMATICS_MODEL=melia-1` stays
+multilingual with vi/en hints; its dropdown controls answer language and client
+VAD supplies endpointing. It does not accept Enhanced-only dictionary/max_delay
+settings. No accuracy/latency guarantee is implied.
 The native audio
 helper builds automatically before `npm run dev` / `npm run build` (requires Xcode
 Command Line Tools).
@@ -237,9 +277,9 @@ so close unrelated audio and use headphones to avoid mic bleed/echo. See
 
 ---
 
-## Meeting: Chat + screenshot for coding questions (1.0.10)
+## Meeting: Chat + screenshot for coding questions (overlay 1.0.17 + Bridge 1.0.14)
 
-Install **`cursor-extension/coding-support-bridge-1.0.11.vsix`** with Cursor's
+Install **`cursor-extension/coding-support-bridge-1.0.14.vsix`** with Cursor's
 **Extensions → Install from VSIX**, then **Developer: Reload Window**. Existing
 provider/key/9Router settings stay unchanged. Old Bridge versions still handle
 text Meeting answers but do not support Meeting image attachments.
@@ -319,11 +359,58 @@ deleting completed pages. Copy copies the displayed page; Clear only hides it
 (use the arrows to restore it).
 
 Pages survive collapse, transcript History and live model/language changes.
-They exist only in renderer memory for the current Meeting: End/new Meeting,
-app quit/reload clears them. No screenshots are stored with pages. This viewer
-does not expand the model's bounded chat context, replay images, or send all
-saved pages to AI. It is not a persistent/exportable answer archive.
+They exist in renderer memory for the current Meeting and, since **1.0.16**,
+every completed answer is also appended to the meeting JSONL and included in the
+`.md` export with question/model attribution. End/new Meeting still clears the
+in-app page viewer; history can reload saved answers from disk. No screenshots
+are stored with answers. The viewer does not expand the model's bounded chat
+context, replay images, or send all saved pages to AI.
 See [validation](plans/reports/meeting-answer-pages-review.md).
+
+## Coding follow-up context + reliability (overlay 1.0.17 + Bridge 1.0.14)
+
+Install **cursor-extension/coding-support-bridge-1.0.14.vsix** then run
+**Developer: Reload Window** in Cursor. The old Bridge still answers text, but
+the new follow-up context requires this version. Update the overlay app to
+**1.0.17** as well: the Bridge strictly validates annotate/capture image paths,
+so an older overlay can be rejected with an explicit upgrade message. Bridge
+1.0.14 also requires the per-install token described in Step 1.
+
+- Coding follow-ups send a bounded recent conversation (`12` turns, `24k`
+  chars) to the model. They are **text-only by default** for the fastest
+  response; tick **Dùng ảnh này** above the input to attach the latest screenshot
+  for that one turn. The toggle resets after sending, and **Bỏ** removes the
+  cached screenshot so it cannot be replayed.
+- A real **Stop** is available while capturing/thinking. The request aborts
+  locally and upstream; request hard deadline is **180 seconds**.
+- Capture now selects the display under the cursor by default. Choose a fixed
+  display in **Settings → Màn hình chụp** for multi-monitor setups. The overlay
+  is hidden for ~180ms during capture (best effort), so it is not included in
+  the screenshot. Images are captured up to 1920×1080 (lossless PNG) to keep
+  upload/vision latency predictable while preserving code readability.
+- **Annotate** opens in a full-display editor; Esc cancels, ⌘/Ctrl+Z undoes.
+- **📋** pastes code from the clipboard into the follow-up box; Enter sends.
+  **📄** reads the active Cursor selection (or ~160 lines around the cursor)
+  plus diagnostics as exact source text — faster and more accurate than OCR.
+- AI markdown links open in the default browser instead of navigating the
+  overlay away.
+- The startup bridge check no longer adds a synthetic chat message to sessions.
+- The Bridge accepts any real PNG inside the overlay `screenshots` cache (same
+  owner, no symlinks). Future releases can rename files freely; if the cache
+  directory itself ever moves, update `validateCodingImage` in the same release.
+- **Settings → Xoá lịch sử chat & ảnh chụp tạm** deletes chat sessions and cached
+  screenshots. Meetings add **Xoá tất cả** in History.
+- Meeting Answer gets a **Dừng** action while generating; regular Answer budget
+  is 90 seconds, Chat/image remains 180 seconds. Completed answers are saved to
+  the meeting log and `.md` export (plaintext under Electron userData/meetings;
+  use History → Xoá tất cả to remove).
+- Provider Setup and live model picker accept a manual model ID when a gateway
+  does not provide `/models`.
+
+Verification for this change: **120 tests** (includes new history, screenshot,
+storage-answer and Gemini-history coverage), typecheck, UI smoke, build and quit
+smoke passed. Real screen capture/model vision and a consented live interview were
+not repeated; those remain manual checks.
 
 ## Screenshot bug fixes (overlay 1.0.15 + Bridge 1.0.11)
 
@@ -337,7 +424,7 @@ See [validation](plans/reports/meeting-answer-pages-review.md).
   for both OpenAI-compatible and Gemini providers.
 
 End Meeting and Quit/reopen overlay, install
-**cursor-extension/coding-support-bridge-1.0.11.vsix**, then explicitly run
+**cursor-extension/coding-support-bridge-1.0.14.vsix**, then explicitly run
 **Developer: Reload Window** in Cursor. Reload cancels in-flight work/verification;
 Test Connection again before the next Meeting. Keys, 9Router URL and model settings
 are not intentionally changed by this upgrade. Nothing is auto-installed/reloaded.

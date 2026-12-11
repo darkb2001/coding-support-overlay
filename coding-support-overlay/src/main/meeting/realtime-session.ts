@@ -60,22 +60,10 @@ export class RealtimeSession {
       this.activity = { Me: { voiced: false, silence: 0 }, Others: { voiced: false, silence: 0 } }
       this.clientEndpointing = speechmaticsConfig(language).transcription_config.model === 'melia-1'
       this.streams = this.createStreams()
-      // Keep a successfully opened source instead of repeatedly closing/reopening
-      // both when the provider hasn't released the second old quota slot yet.
-      for (const speaker of ['Me', 'Others'] as const) {
-        for (let attempt = 0; ; attempt++) {
-          if (!this.accepting) throw new Error('Đã hủy chuyển ngôn ngữ.')
-          try { await this.streams[speaker].start(language); break }
-          catch (error) {
-            this.streams[speaker].close()
-            // No audio sent yet: only quota-rejected startup is safe to retry.
-            if (!this.accepting || attempt >= 5 || !(error instanceof Error) || !error.message.includes('(quota_exceeded)')) throw error
-            await new Promise(resolve => setTimeout(resolve, Math.min(500 * 2 ** attempt, 4000)))
-            if (!this.accepting) throw new Error('Đã hủy chuyển ngôn ngữ.')
-            this.streams[speaker] = this.createStream(speaker)
-          }
-        }
-      }
+      // Both sources open concurrently (one handshake of latency, not two). Each
+      // retries on its own, so an opened source is kept while the other waits
+      // for the provider to release an old quota slot.
+      await Promise.all((['Me', 'Others'] as const).map(speaker => this.startWithQuotaRetry(speaker, language)))
       if (!this.accepting) throw new Error('Đã hủy chuyển ngôn ngữ.')
       for (const speaker of ['Me', 'Others'] as const) this.draft({ speaker, text: '', ts: Date.now() })
       while (this.pending.length) {
@@ -87,6 +75,21 @@ export class RealtimeSession {
       }
       this.buffering = false
     } catch (error) { this.close(); throw error }
+  }
+
+  private async startWithQuotaRetry(speaker: Speaker, language: MeetingSession['language']): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      if (!this.accepting) throw new Error('Đã hủy chuyển ngôn ngữ.')
+      try { await this.streams[speaker].start(language); return }
+      catch (error) {
+        this.streams[speaker].close()
+        // No audio sent yet: only quota-rejected startup is safe to retry.
+        if (!this.accepting || attempt >= 5 || !(error instanceof Error) || !error.message.includes('(quota_exceeded)')) throw error
+        await new Promise(resolve => setTimeout(resolve, Math.min(500 * 2 ** attempt, 4000)))
+        if (!this.accepting) throw new Error('Đã hủy chuyển ngôn ngữ.')
+        this.streams[speaker] = this.createStream(speaker)
+      }
+    }
   }
 
   push(speaker: Speaker, pcm: Buffer): void {

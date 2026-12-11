@@ -5,12 +5,13 @@ import type { RealtimeSession } from './realtime-session'
 import type { SystemAudioHandle } from './system-audio'
 import { normalizeMeetingLanguage } from '../../shared/meeting-prompt'
 import { meetingModels, testMeetingModel, switchMeetingModel } from './provider-session'
-import { listMeetings, readMeeting, deleteMeeting } from './storage'
+import { listMeetings, readMeeting, deleteMeeting, clearAllMeetings } from './storage'
 import { speechmaticsConfig } from './speechmatics-config'
 
 interface MeetingRuntime {
   readonly current: MeetingSession | null
   readonly realtime: RealtimeSession | null
+  readonly starting: boolean
   readonly stopping: boolean
   readonly audio: SystemAudioHandle | null
   start: (input?: unknown) => Promise<unknown>
@@ -76,10 +77,22 @@ export function registerMeetingIpc(getWindow: () => BrowserWindow | null, runtim
     }
   })
   ipcMain.handle('meeting:stop', (event, meetingId?: string) => isOwner(event) ? runtime.stop(meetingId) : { ok: false })
+  ipcMain.handle('meeting:cancel-hint', (event) => {
+    if (!isOwner(event)) return { ok: false }
+    runtime.cancelHint('meeting-user-cancelled')
+    return { ok: true }
+  })
   ipcMain.handle('meeting:request-hint', (event, prompt?: unknown) => isOwner(event) ? runtime.requestHint(prompt) : { ok: false })
   ipcMain.handle('meeting:history', (event) => isOwner(event) ? listMeetings() : [])
   ipcMain.handle('meeting:read', (event, id: string) => isOwner(event) ? readMeeting(id) : null)
-  ipcMain.handle('meeting:delete', (event, id: string) => isOwner(event) ? deleteMeeting(id) : false)
+  ipcMain.handle('meeting:delete', (event, id: string) => {
+    if (!isOwner(event) || runtime.starting || runtime.stopping || runtime.current?.meta.id === id) return false
+    return deleteMeeting(id)
+  })
+  ipcMain.handle('meeting:clear-all', (event) => {
+    if (!isOwner(event) || runtime.starting || runtime.stopping || runtime.current) return false
+    return clearAllMeetings()
+  })
   ipcMain.handle('meeting:open-export', async (event, id: string) => {
     if (!isOwner(event) || !/^[a-z0-9]+$/i.test(id)) return false
     const meeting = await readMeeting(id)

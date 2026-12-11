@@ -3,14 +3,21 @@ import type { MeetingQuestion, MeetingLanguage, MeetingStartSettings, MeetingMod
 
 contextBridge.exposeInMainWorld('api', {
   // Renderer -> Main
-  captureAndAsk: (question: string) =>
-    ipcRenderer.invoke('capture-and-ask', question),
+  captureAndAsk: (question: string, history?: Array<{ role: 'user' | 'assistant'; content: string }>, requestId?: string) =>
+    ipcRenderer.invoke('capture-and-ask', question, { history, requestId }),
   captureForAnnotation: () =>
     ipcRenderer.invoke('capture-for-annotation'),
-  sendAnnotatedScreenshot: (imageDataURL: string, question: string) =>
-    ipcRenderer.invoke('send-annotated-screenshot', imageDataURL, question),
-  askFollowUp: (question: string) =>
-    ipcRenderer.invoke('ask-follow-up', question),
+  endAnnotation: () =>
+    ipcRenderer.invoke('end-annotation'),
+  sendAnnotatedScreenshot: (imageDataURL: string, question: string, history?: Array<{ role: 'user' | 'assistant'; content: string }>, requestId?: string) =>
+    ipcRenderer.invoke('send-annotated-screenshot', imageDataURL, question, { history, requestId }),
+  askFollowUp: (question: string, options?: { history?: Array<{ role: 'user' | 'assistant'; content: string }>; imageToken?: string; requestId?: string }) =>
+    ipcRenderer.invoke('ask-follow-up', question, options),
+  cancelRequest: (reason?: 'user' | 'switch') => ipcRenderer.invoke('cancel-request', reason),
+  readClipboard: () => ipcRenderer.invoke('clipboard:read'),
+  readEditorContext: () => ipcRenderer.invoke('editor:context'),
+  listDisplays: () => ipcRenderer.invoke('displays:list'),
+  setCaptureDisplay: (displayId: string | null) => ipcRenderer.invoke('capture-display:set', displayId),
   toggleFocusable: (focused: boolean) =>
     ipcRenderer.invoke('toggle-focusable', focused),
   resetSession: () => ipcRenderer.invoke('reset-session'),
@@ -23,8 +30,8 @@ contextBridge.exposeInMainWorld('api', {
   // Bridge / provider setup
   bridge: {
     status: () => ipcRenderer.invoke('bridge:status'),
-    models: (input: { apiKey: string; provider: string; model: string; apiBaseUrl: string; visionSupported: boolean }) => ipcRenderer.invoke('bridge:models', input),
-    testConnection: (input: { apiKey: string; provider: string; model: string; apiBaseUrl: string; visionSupported: boolean }, persist: boolean) =>
+    models: (input: { apiKey: string; provider: string; model: string; visionModel?: string; visionFallbackModel?: string; apiBaseUrl: string; visionSupported: boolean }) => ipcRenderer.invoke('bridge:models', input),
+    testConnection: (input: { apiKey: string; provider: string; model: string; visionModel?: string; visionFallbackModel?: string; apiBaseUrl: string; visionSupported: boolean }, persist: boolean) =>
       ipcRenderer.invoke('bridge:test-connection', input, persist)
   },
 
@@ -40,6 +47,7 @@ contextBridge.exposeInMainWorld('api', {
     clearAll: () => ipcRenderer.invoke('session:clear-all'),
     export: (sessionId: string) => ipcRenderer.invoke('session:export', sessionId)
   },
+  clearAllData: () => ipcRenderer.invoke('data:clear-all'),
 
   // Meeting Copilot
   meeting: {
@@ -49,6 +57,7 @@ contextBridge.exposeInMainWorld('api', {
     setModel: (meetingId: string, selection: MeetingModelSelection) => ipcRenderer.invoke('meeting:set-model', { meetingId, selection }),
     setLanguage: (language: MeetingLanguage, meetingId: string) => ipcRenderer.invoke('meeting:set-language', { language, meetingId }),
     stop: (meetingId?: string) => ipcRenderer.invoke('meeting:stop', meetingId),
+    cancelHint: () => ipcRenderer.invoke('meeting:cancel-hint'),
     sendPcm: (meetingId: string, pcm: ArrayBuffer) => ipcRenderer.invoke('meeting:pcm', { meetingId, pcm }),
     sendUtterance: (wav: ArrayBuffer, ts: number) =>
       ipcRenderer.invoke('meeting:utterance', { wav, ts }),
@@ -65,6 +74,7 @@ contextBridge.exposeInMainWorld('api', {
     history: () => ipcRenderer.invoke('meeting:history'),
     read: (id: string) => ipcRenderer.invoke('meeting:read', id),
     remove: (id: string) => ipcRenderer.invoke('meeting:delete', id),
+    clearAll: () => ipcRenderer.invoke('meeting:clear-all'),
     openExport: (id: string) => ipcRenderer.invoke('meeting:open-export', id),
     onHintShortcut: (callback: () => void) => {
       const handler = () => callback()
@@ -99,18 +109,28 @@ contextBridge.exposeInMainWorld('api', {
   },
 
   // Main -> Renderer (streaming)
-  onChunk: (callback: (chunk: string) => void) => {
-    const handler = (_: Electron.IpcRendererEvent, chunk: string) => callback(chunk)
+  onChunk: (callback: (chunk: string | { requestId?: string; text: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, chunk: string | { requestId?: string; text: string }) => callback(chunk)
     ipcRenderer.on('response-chunk', handler)
     return () => ipcRenderer.removeListener('response-chunk', handler)
   },
-  onStatus: (callback: (status: string) => void) => {
-    const handler = (_: Electron.IpcRendererEvent, status: string) => callback(status)
+  onScreenshotReady: (callback: (payload: { token: string | null; display?: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, payload: { token: string | null; display?: string }) => callback(payload)
+    ipcRenderer.on('screenshot-ready', handler)
+    return () => ipcRenderer.removeListener('screenshot-ready', handler)
+  },
+  onCaptureShortcut: (callback: () => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('coding:capture-shortcut', handler)
+    return () => ipcRenderer.removeListener('coding:capture-shortcut', handler)
+  },
+  onStatus: (callback: (status: string | { requestId?: string; status: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, status: string | { requestId?: string; status: string }) => callback(status)
     ipcRenderer.on('agent-status', handler)
     return () => ipcRenderer.removeListener('agent-status', handler)
   },
-  onError: (callback: (error: string) => void) => {
-    const handler = (_: Electron.IpcRendererEvent, error: string) => callback(error)
+  onError: (callback: (error: string | { requestId?: string; error: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, error: string | { requestId?: string; error: string }) => callback(error)
     ipcRenderer.on('agent-error', handler)
     return () => ipcRenderer.removeListener('agent-error', handler)
   }

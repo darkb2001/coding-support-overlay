@@ -2,7 +2,7 @@
   "name": "coding-support-bridge",
   "displayName": "Coding Support Bridge",
   "description": "HTTP bridge for Coding Support Overlay to call AI APIs (Gemini, OpenAI, DeepSeek, etc.)",
-  "version": "1.0.11",
+  "version": "1.0.16",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -46,6 +46,16 @@
           "type": "string",
           "default": "gemini-2.5-flash",
           "description": "Model name. Examples: gemini-2.5-flash | gemini-2.5-pro | gpt-4o | deepseek-chat | claude-3-5-sonnet-20241022"
+        },
+        "codingSupport.visionModel": {
+          "type": "string",
+          "default": "",
+          "description": "Optional vision-capable model for image requests. Uses the same API key/provider/base URL as codingSupport.model. Empty = use the main model."
+        },
+        "codingSupport.visionFallbackModel": {
+          "type": "string",
+          "default": "",
+          "description": "Optional fallback vision model tried when the primary vision model fails before producing any text. Finally falls back to codingSupport.model."
         },
         "codingSupport.apiBaseUrl": {
           "type": "string",

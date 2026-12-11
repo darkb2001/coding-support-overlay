@@ -11,6 +11,11 @@
    appear only when the live catalog actually returns them. Review-specific
    models are grouped separately, not advertised as meeting recommendations.
    Catalog membership does not prove generation availability, speed or vision.
+   **Provider Setup** also has an optional **Model cho ảnh (Vision)** and a
+   fallback vision model. They reuse the same key/provider/base URL. Image
+   requests try Vision → Vision fallback → main model, and fall back only before
+   the first streamed chunk so an answer is never duplicated. Text always uses
+   the main model.
 2. In Meeting, complete **Thông tin** (JD/CV/context), then **Tuỳ chọn** (language,
    model and answer preferences). The responsive two-step setup is inspired by the
    provided Parakeet references; it does not include unsupported import/auto-answer
@@ -23,7 +28,7 @@
    model invalidates the UI verification. The main process revalidates the opaque
    ticket before starting; the bridge uses that selection for answers until you
    explicitly switch, without overwriting the global Coding model setting.
-5. Bridge 1.0.8+ is required. Verification tickets are memory-only, bound to the
+5. Bridge 1.0.14+ is required. Verification tickets are memory-only, bound to the
    configured credentials/provider URL, and expire after eight idle hours. After
    a bridge restart/key change, Test Connection and reapply the selection; if the
    session has already stopped, test before starting again.
@@ -38,7 +43,8 @@ microphone/system capture. A failed test/validation keeps the active model.
 Only a validated selection for the still-current meeting is committed. A late
 response cannot change a stopped/replaced session; overlapping changes use the
 latest request. On success, any in-flight answer is cancelled silently; click
-**Answer (⌘⇧M)** again. There is no automatic regeneration or fallback model call.
+**Answer (⌘⇧M)** again. There is no automatic regeneration or fallback model
+call for text; only the configured image chain falls back before its first chunk.
 Transcript, locally extracted memory, JD/CV and format stay intact. A completed
 answer remains visible with the model that actually generated it.
 
@@ -63,10 +69,13 @@ page being read. Navigation resets content scroll and Copy feedback.
 
 Clear hides the display but does not delete pages; arrows restore them. Pages
 survive collapse and the transcript-History screen. All completed text pages are
-retained for this Meeting only, not silently evicted after six turns. No disk,
-localStorage, screenshot copy, audio export or cross-session restoration.
-End/new Meeting, quit/reload clear the UI history. Backend AI chat memory remains
-separately bounded: viewing a page does not send it or change generation context.
+retained for this Meeting only, not silently evicted after six turns. Since
+overlay **1.0.17**, each completed answer is also appended to the meeting JSONL
+and included in the `.md` export (question, reply, model, kind, timestamp);
+history reloads them from disk. The in-app page viewer is still cleared by
+End/new Meeting or quit/reload. No screenshot copy is stored with answers.
+Backend AI chat memory remains separately bounded: viewing a page does not send
+it or change generation context.
 
 ## Mic toggle and answer space (overlay 1.0.12)
 
@@ -91,12 +100,14 @@ context, not the default question. Raw audio is not sent to the answer model. Pa
 STT previews are excluded; confirmed snapshot is taken for that explicit click.
 Screenshot coding remains isolated from all Meeting conversation context.
 
-## Chat and coding screenshots during Meeting (Bridge 1.0.11, overlay 1.0.15)
+## Chat and coding screenshots during Meeting (Bridge 1.0.14, overlay 1.0.17)
 
-**Install Bridge 1.0.11 and reload Cursor** for images plus the UTF-8 stream fix. Upgrade from
-`cursor-extension/coding-support-bridge-1.0.11.vsix`; this does not change the key,
+**Install Bridge 1.0.14 and reload Cursor** for images plus the UTF-8 stream fix. Upgrade from
+`cursor-extension/coding-support-bridge-1.0.14.vsix`; this does not change the key,
 9Router URL or global model. Text-only Meeting still works with older compatible
 Bridges; image Send explicitly asks for the upgrade instead of silently ignoring it.
+Bridge 1.0.14 creates `~/.coding-support-bridge/token` (0600); overlay 1.0.17+
+reads it automatically. Both must be updated together.
 
 - **Chat** opens a multiline question/code field (16,000 chars); **Enter** is a
   newline, **⌘/Ctrl+Enter** sends. It works without a new Others turn.
@@ -133,8 +144,8 @@ Bridges; image Send explicitly asks for the upgrade instead of silently ignoring
 - Requires a vision-capable model and the configured **Vision Supported** flag.
   Text preflight/catalog IDs are not proof of vision support. Disabled vision or
   rejected provider requests are explicit; no text-only or model fallback.
-- Since overlay **1.0.11**, Chat/image generation has a 180s model-phase cap;
-  regular Answer has 60s. Preparation/confirmed transcript has a separate 60s cap,
+- Since overlay **1.0.17**, Chat/image generation has a 180s model-phase cap;
+  regular Answer has 90s. Preparation/confirmed transcript has a separate 60s cap,
   with the realtime flush still using its shorter transport deadline. Deadline
   errors distinguish those stages and first-preview progress; Stop/model/language
   cancellation is not misreported as timeout. This does not guarantee a provider
@@ -195,7 +206,7 @@ private-screen cloud or human coding-answer quality benchmark.
   drafts consistent. Moving from one to the other may require entering draft
   inputs once; this does not erase Cursor's provider configuration.
 - If `/ping` lacks `verified` or `meetingSessions`, install
-  `../cursor-extension/coding-support-bridge-1.0.8.vsix` using Cursor's
+  `../cursor-extension/coding-support-bridge-1.0.14.vsix` using Cursor's
   **Extensions: Install from VSIX…**, then **Developer: Reload Window**.
   Reloading just the overlay does not upgrade the Bridge.
 
@@ -309,11 +320,18 @@ Enhanced may round it down or suppress a duplicate after automatic endpointing.
 End sends EndOfStream, waits for EndOfTranscript and completes socket closure.
 Quit retains its existing five-second cleanup deadline.
 
-Default **Enhanced** includes a small IT dictionary (TypeScript, React, Node.js,
-PostgreSQL, Redis, Docker, Kubernetes, GraphQL, REST API, CI/CD, AWS, GitHub).
-No CV/JD is sent to Speechmatics. Optional `SPEECHMATICS_MODEL=melia-1` uses
-`language=multi`, vi/en hints, partials and client energy VAD at ~1.4s. It receives
-no dictionary/max_delay/server silence settings. Enhanced has no Vietnamese-English
+Default **Enhanced** includes a built-in English IT/software dictionary
+(TypeScript, Kubernetes, PostgreSQL, CI/CD, microservices, Spring Boot, CQRS,
+RAG, etc.). It is intentionally English-only: the audio is Vietnamese with
+English technical words. Add account-specific terms with
+`SPEECHMATICS_ADDITIONAL_VOCAB` (content|sounds like). Use
+`SPEECHMATICS_VOCAB_PROFILE=full` (~790 terms, default) or `core` (smaller backend/Java/DB set
+focused on backend/Java/DB/system design/patterns) if first-session
+initialization feels slow. The custom dictionary is Enhanced-only and can add a
+one-time session-start delay; Melia 1 explicitly does not support it. No CV/JD is
+sent to Speechmatics. Optional `SPEECHMATICS_MODEL=melia-1` uses `language=multi`,
+vi/en hints, partials and client energy VAD at ~1.4s. It receives no
+dictionary/max_delay/server silence settings. Enhanced has no Vietnamese-English
 bilingual pack. 9Router/LLM routing, selection and profile flow are unchanged;
 LLM reply previews now stream as decoded text, not raw JSON.
 
@@ -470,7 +488,7 @@ not create a signed distributable app.
   discussion and opening context within a text budget. Very old details from a
   long meeting may not be included in a hint. The complete accepted transcript
   is stored on disk.
-- Hint requests time out after 60 seconds. New audio after the click is not
+- Regular Answer requests time out after 90 seconds; explicit Chat/image asks get 180 seconds. New audio after the click is not
   intentionally included in that request's snapshot. STT/cloud latency means
   transcription and replies are not instantaneous.
 - If System remains silent, check the recording permission, meeting output and

@@ -176,3 +176,37 @@ textarea.meeting-field { display: block; resize: vertical; min-height: 74px; max
   .meeting-preference-row .meeting-language select { width: 144px; }
 }
 @media (prefers-reduced-motion: reduce) { .meeting-shell * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+/* Meeting history: fixed opaque surface so text and buttons stay readable at
+   any overlay opacity and over any app behind the window. */
+.meeting-history { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 4px; border: 1px solid #535b55; border-radius: 12px; background: #20251f; color: var(--meeting-text); overflow: hidden; }
+.meeting-history-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 13px; background: #29302a; border-bottom: 1px solid #4a514b; flex-shrink: 0; }
+.meeting-history-title { font-size: 12.5px; font-weight: 600; color: #eef3ed; letter-spacing: .1px; }
+.meeting-history-note { padding: 6px 13px; font-size: 10.5px; line-height: 1.5; color: #c3ccc5; background: #242a24; border-bottom: 1px solid #3d443e; flex-shrink: 0; }
+.meeting-history-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.meeting-history-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px 12px; }
+.meeting-history .meeting-history-btn { min-height: 28px; padding: 4px 10px; font-size: 11px; color: #e7ece7; background: #384039; border: 1px solid #6b746c; border-radius: 7px; }
+.meeting-history .meeting-history-btn:hover:not(:disabled) { background: #454e46; border-color: #8b968c; }
+.meeting-history .meeting-history-btn.is-danger { color: #ffd9d5; background: #4b3030; border-color: #7c4a47; }
+.meeting-history .meeting-history-btn.is-danger:hover:not(:disabled) { background: #5d3836; border-color: #a45c56; }
+.meeting-history .meeting-history-btn.is-icon { width: 26px; height: 26px; min-height: 26px; padding: 0; font-size: 13px; line-height: 1; flex-shrink: 0; }
+.meeting-history-export { margin-bottom: 8px; }
+.meeting-history-item { display: flex; align-items: center; gap: 8px; padding: 8px 9px; margin-bottom: 6px; border-radius: 8px; background: #2b312c; border: 1px solid #4a514b; }
+.meeting-history-item:hover { background: #333a34; border-color: #5d665e; }
+.meeting-history .meeting-history-open { flex: 1; min-width: 0; min-height: 0; padding: 2px 4px; border: 0; background: transparent; display: block; text-align: left; cursor: pointer; border-radius: 6px; box-shadow: none; color: inherit; }
+.meeting-history .meeting-history-open:hover:not(:disabled),
+.meeting-history .meeting-history-open:active:not(:disabled) { background: transparent; transform: none; }
+.meeting-history-item-title { display: block; font-size: 12px; font-weight: 600; color: #f0f3f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-history-item-meta { display: block; margin-top: 2px; font-size: 10.5px; color: #b9c2bb; }
+.meeting-history-bubble-row { display: flex; margin-bottom: 6px; }
+.meeting-history-bubble-row.is-mine { justify-content: flex-end; }
+.meeting-history-bubble { max-width: 82%; padding: 6px 10px; border-radius: 10px; background: #2e352f; border: 1px solid #4d554f; font-size: 11.5px; line-height: 1.55; color: #eef2ee; user-select: text; word-break: break-word; }
+.meeting-history-bubble.is-mine { background: #33473a; border-color: #4f6f56; }
+.meeting-history-bubble-meta { font-size: 9.5px; color: #b9c2bb; margin-bottom: 2px; }
+.meeting-history-details { margin-top: 10px; }
+.meeting-history-details summary { cursor: pointer; font-size: 11.5px; font-weight: 600; color: #cfe0cd; padding: 4px 0; }
+.meeting-history-answer { margin-top: 7px; padding: 8px 10px; border-radius: 8px; background: #2b312c; border: 1px solid #4a514b; }
+.meeting-history-answer-meta { font-size: 9.5px; color: #b9c2bb; margin-bottom: 4px; }
+.meeting-history-question { font-size: 10.5px; color: #cfd8d1; margin: 0 0 5px; }
+.meeting-history-md { font-size: 11.5px; color: #eef2ee; }
+.meeting-history-empty { padding: 24px 0; text-align: center; color: #b9c2bb; font-size: 11.5px; }

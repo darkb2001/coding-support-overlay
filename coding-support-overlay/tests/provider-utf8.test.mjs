@@ -48,6 +48,14 @@ for (const provider of ['openai', 'gemini']) {
         await testProviderTransports.callGemini(config, 'Synthetic coding task', image, text => chunks.push(text), 'Coding-only context')
         assert.equal(JSON.parse(body).contents[0].parts[0].inlineData.data, png.toString('base64'))
         assert.ok(options.path.includes('/models/selected-test-model:streamGenerateContent'))
+        body = ''
+        await testProviderTransports.callGemini(config, 'Follow-up task', null, () => {}, undefined, undefined,
+          [{ role: 'user', content: 'previous turn' }, { role: 'assistant', content: 'previous answer' }], 8192)
+        const sent = JSON.parse(body)
+        assert.deepEqual(sent.contents.map(part => part.role), ['user', 'model', 'user'])
+        assert.equal(sent.contents[1].parts[0].text, 'previous answer')
+        assert.equal(sent.generationConfig.maxOutputTokens, 8192)
+        assert.match(sent.systemInstruction.parts[0].text, /coding and debugging assistant/)
       }
       assert.equal(chunks.join(''), expected)
       assert.equal(chunks.join('').includes('\uFFFD'), false)

@@ -68,7 +68,7 @@ test('image-only question forwards only main-owned image; old Bridge/disabled vi
   assert.equal(replyModel(), 'selected-model', 'no vision model keeps the meeting-selected attribution')
   globalThis.__replyTest.bridge.visionModel = 'vision-selected'
   assert.equal((await f.handler.request(input)).ok, true)
-  assert.equal(replyModel(), 'vision-selected', 'image attribution uses the configured vision model')
+  assert.equal(replyModel(), 'selected-model', 'Bridge pins Meeting images to the preflight model, so attribution stays on it')
   assert.equal(f.calls[0][8].imagePath, '/tmp/synthetic.png')
   assert.deepEqual(f.calls[0][0], [])
   assert.equal(f.calls[0][1], ''); assert.equal(f.calls[0][3], ''); assert.equal(f.calls[0][4], '')

@@ -38,7 +38,6 @@ export function createMeetingReplyHandler(runtime: Runtime,
       const started = Date.now()
       let phase: 'preparing' | 'generating' = 'preparing', budgetMs = timeouts.preparing, receivedPreview = false
       let modelAtStart: string | undefined
-      let imageModel: string | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       const arm = (next: typeof phase, ms: number) => {
         clearTimeout(timer)
@@ -53,10 +52,6 @@ export function createMeetingReplyHandler(runtime: Runtime,
           if (!bridge.ok) throw new Error('Không kiểm tra được Bridge. Kiểm tra Cursor Bridge rồi thử lại; chưa gửi ảnh.')
           if (!bridge.meetingImages) throw new Error('Bridge chưa hỗ trợ ảnh trong Meeting. Cài coding-support-bridge-1.0.14.vsix rồi Reload Window trong Cursor.')
           if (!bridge.visionSupported) throw new Error('Vision đang tắt. Dùng model hỗ trợ ảnh và bật Vision Supported trong cấu hình Bridge; không tự chuyển model.')
-          // The Bridge routes image requests to its dedicated vision model. If
-          // none is configured it uses the meeting-selected model, so never
-          // fall back to the global text model here.
-          imageModel = bridge.visionModel?.trim() || undefined
         }
         if (controller.signal.aborted) throw new Error('Đã hủy yêu cầu.')
         const context = [] as Awaited<ReturnType<MeetingSession['snapshot']>>
@@ -76,8 +71,9 @@ export function createMeetingReplyHandler(runtime: Runtime,
         arm('generating', manual ? timeouts.manual : timeouts.answer)
         // Pin attribution to the model that actually starts this request; a
         // live model switch cancels the hint but must not relabel a late answer.
-        // Image requests use the dedicated vision model (see Bridge).
-        modelAtStart = imageModel ?? state.modelSelection?.model
+        // The Bridge pins Meeting requests (images included) to the model tested
+        // in preflight, so that is the model that actually answers.
+        modelAtStart = state.modelSelection?.model
         const tokenAtStart = state.modelSelection?.token
         const res = await withMeetingImage(state.meta.id, settings.imageId, imagePath => generateReplyHint(
           context, coding ? '' : state.memorySummary(), controller.signal, coding ? '' : settings.brief,

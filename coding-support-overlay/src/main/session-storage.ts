@@ -135,17 +135,19 @@ function normalizeSession(value: unknown, requestedId?: string): Session | null 
 
 function normalizeMessages(value: unknown): Message[] | null {
   if (!Array.isArray(value)) return null
-  if (value.length > MAX_MESSAGES) return null
   const messages: Message[] = []
-  let total = 0
   for (const item of value) {
     const message = normalizeMessage(item)
     if (!message) return null
-    total += message.content.length
-    if (total > MAX_TOTAL_CHARS) return null
     messages.push(message)
   }
-  return messages
+  // Over the caps, drop the oldest messages instead of refusing the whole save,
+  // so new turns of a very long session are never silently lost.
+  let total = messages.reduce((sum, message) => sum + message.content.length, 0)
+  let drop = Math.max(0, messages.length - MAX_MESSAGES)
+  for (let i = 0; i < drop; i++) total -= messages[i].content.length
+  while (total > MAX_TOTAL_CHARS && drop < messages.length - 1) total -= messages[drop++].content.length
+  return drop ? messages.slice(drop) : messages
 }
 
 async function saveSessionUnlocked(session: Session): Promise<void> {

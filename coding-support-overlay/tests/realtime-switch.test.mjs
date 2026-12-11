@@ -51,7 +51,8 @@ test('non-quota startup failure is not retried or silently restored to a differe
   const f = await realtimeFixture(t, { denyStart: (_config, index) => index >= 2 ? 'invalid_config' : false })
   await f.session.start('vi')
   await assert.rejects(f.session.switchLanguage('en'), /invalid_config/)
-  assert.equal(f.peers.length, 3)
+  // Both replacements open concurrently; each is attempted exactly once.
+  assert.equal(f.peers.length, 4)
   assert.equal(f.session.pending.length, 0)
 })
 

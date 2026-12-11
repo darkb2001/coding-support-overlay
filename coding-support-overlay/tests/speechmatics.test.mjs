@@ -67,7 +67,33 @@ test('Melia config is bilingual and excludes Enhanced-only parameters', () => {
     assert.equal(enhanced.model, 'enhanced')
     assert.equal(enhanced.conversation_config.end_of_utterance_silence_trigger, 1.4)
     assert.ok(enhanced.additional_vocab.some(v => v.content === 'TypeScript'))
+    assert.ok(enhanced.additional_vocab.some(v => v.content === 'PostgreSQL'))
     assert.throws(() => config.speechmaticsConfig('auto'), /cần chọn/)
+    const savedVocab = process.env.SPEECHMATICS_ADDITIONAL_VOCAB
+    const savedProfile = process.env.SPEECHMATICS_VOCAB_PROFILE
+    try {
+      process.env.SPEECHMATICS_ADDITIONAL_VOCAB = 'MyCompany|my company,MyProduct,TypeScript'
+      const custom = config.speechmaticsConfig('en').transcription_config.additional_vocab
+      const company = custom.find(v => v.content === 'MyCompany')
+      assert.deepEqual(company.sounds_like, ['my company'])
+      assert.ok(custom.some(v => v.content === 'MyProduct'))
+      assert.equal(custom.filter(v => v.content === 'TypeScript').length, 1, 'custom duplicates of built-ins are removed')
+      assert.equal(custom.some(v => /[À-ỹ]/.test(v.content)), false, 'Built-in vocabulary is English-only')
+      const fullCount = custom.length
+
+      process.env.SPEECHMATICS_VOCAB_PROFILE = 'core'
+      const core = config.speechmaticsConfig('en').transcription_config.additional_vocab
+      assert.ok(core.length < fullCount)
+      assert.ok(core.some(v => v.content === 'Spring Boot'))
+      assert.ok(core.some(v => v.content === 'CQRS'))
+      assert.ok(core.some(v => v.content === 'PostgreSQL'))
+      assert.equal(core.some(v => v.content === 'Selenium'), false)
+    } finally {
+      if (savedVocab === undefined) delete process.env.SPEECHMATICS_ADDITIONAL_VOCAB
+      else process.env.SPEECHMATICS_ADDITIONAL_VOCAB = savedVocab
+      if (savedProfile === undefined) delete process.env.SPEECHMATICS_VOCAB_PROFILE
+      else process.env.SPEECHMATICS_VOCAB_PROFILE = savedProfile
+    }
     process.env.SPEECHMATICS_MODEL = 'melia-1'
     for (const language of ['auto', 'vi', 'en']) {
       const c = config.speechmaticsConfig(language)

@@ -11,7 +11,7 @@ import type { MeetingLanguage, MeetingModelSelection } from '../shared/meeting-p
 
 interface Utterance { speaker: string; text: string; ts: number }
 export default function MeetingWorkspace({ model, language, prompt, transcript, answer, answerNavigation, busy, hintLoading, status,
-  error, level, systemLevel, micMuted, onMicToggle, draftText, othersDraft, liveDraft, copied, opacity, onOpacity, onLanguage, onModel, onHint, onStop, onHistory, onCopy, onClear, onLiveDraft, onCapture, onDiscard, onQuestion }: {
+  error, level, systemLevel, micMuted, onMicToggle, draftText, othersDraft, liveDraft, copied, opacity, onOpacity, onLanguage, onModel, onHint, onStop, onHistory, onCopy, onClear, onLiveDraft, onCapture, onDiscard, onQuestion, onCancelHint }: {
   opacity: number
   onOpacity: (value: number) => void
   model?: string
@@ -38,6 +38,7 @@ export default function MeetingWorkspace({ model, language, prompt, transcript, 
   onDiscard: (id: string) => Promise<void>
   onQuestion: (question: string, imageId?: string) => Promise<boolean>
   onHint: () => void
+  onCancelHint: () => void
   onStop: () => void
   onHistory: () => void
   onCopy: () => void
@@ -60,7 +61,7 @@ export default function MeetingWorkspace({ model, language, prompt, transcript, 
         </button>
         <span className={systemLevel > 0.012 ? 'is-active' : ''}><OverlayIcon name="screen" size={16} /><span className="sr-only">System audio</span></span>
       </div>
-      <button type="button" className="meeting-primary" onClick={onHint} disabled={busy || hintLoading} title="Gợi ý trả lời · ⌘⇧M">{hintLoading ? 'Đang soạn…' : 'Answer ⌘⇧M'}</button>
+      <button type="button" className="meeting-primary" onClick={hintLoading ? onCancelHint : onHint} disabled={busy && !hintLoading} title={hintLoading ? 'Dừng câu trả lời đang tạo' : 'Gợi ý trả lời · ⌘⇧M'}>{hintLoading ? 'Dừng · đang soạn…' : 'Answer ⌘⇧M'}</button>
       <button type="button" onClick={() => { setComposer(true); setCaptureTrigger(value => value + 1) }} disabled={busy || hintLoading}>Screenshot</button>
       <button type="button" aria-expanded={composer} onClick={() => setComposer(value => !value)}>Chat</button>
       <button type="button" aria-expanded={preferences} aria-controls="meeting-live-preferences" onClick={() => setPreferences(!preferences)}><OverlayIcon name="settings" size={15} /> Tuỳ chọn</button>

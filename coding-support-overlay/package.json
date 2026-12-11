@@ -1,6 +1,6 @@
 {
   "name": "coding-support-overlay",
-  "version": "1.0.15",
+  "version": "1.0.17",
   "description": "Floating always-on-top overlay for coding support via Cursor AI",
   "main": "out/main/index.js",
   "scripts": {
@@ -21,7 +21,6 @@
   },
   "dependencies": {
     "dotenv": "^16.4.5",
-    "koffi": "^3.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^9.0.1",

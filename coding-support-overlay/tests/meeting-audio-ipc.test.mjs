@@ -13,7 +13,7 @@ const electronUrl = dataUrl('export const handlers = new Map(); export const ipc
 const sttUrl = dataUrl('export async function transcribeDraft(){throw Error("Unexpected legacy STT") }')
 const sessionUrl = dataUrl('export const isJunk = () => false')
 const providerUrl = dataUrl('export const meetingModels = () => {}; export const testMeetingModel = () => {}; export const switchMeetingModel = () => {}')
-const storageUrl = dataUrl('export const listMeetings = () => []; export const readMeeting = () => null; export const deleteMeeting = () => false')
+const storageUrl = dataUrl('export const listMeetings = () => []; export const readMeeting = () => null; export const deleteMeeting = () => false; export const clearAllMeetings = () => true')
 const sharedUrl = moduleUrl('../src/shared/meeting-prompt.ts')
 const configUrl = moduleUrl('../src/main/meeting/speechmatics-config.ts')
 const { registerMeetingIpc } = await import(moduleUrl('../src/main/meeting/meeting-handlers.ts', [
@@ -29,7 +29,7 @@ function fixture() {
     current: { accepting: true, closed: false, meta: { id: 'current' }, language: 'vi', setLanguage: l => languages.push(l) },
     realtime: { push: (...args) => calls.push(args), switchLanguage: async language => calls.push(['switch', language]) }, stopping: false, audio: { flush() {} },
     start: async () => {}, stop: async () => {}, requestHint: async () => {},
-    stopCapture: () => { calls.push('stopped'); runtime.current = null }, cancelHint: () => {}, send: (...args) => statuses.push(args)
+    stopCapture: () => { calls.push('stopped'); runtime.current = null }, cancelHint: reason => calls.push(['cancel', reason]), send: (...args) => statuses.push(args)
   }
   registerMeetingIpc(() => ({ webContents: sender }), runtime)
   return { runtime, calls, statuses, languages, event: { sender } }
@@ -98,4 +98,17 @@ test('failed switch stops visibly; late completion cannot change a stopped/repla
   release()
   assert.equal((await pending).ok, false)
   assert.deepEqual(g.languages, [])
+})
+
+test('explicit cancel-hint and clear-all are owner-bound', () => {
+  const f = fixture()
+  const cancel = handlers.get('meeting:cancel-hint')
+  assert.equal(cancel({ sender: {} }).ok, false)
+  assert.equal(cancel(f.event).ok, true)
+  assert.deepEqual(f.calls.at(-1), ['cancel', 'meeting-user-cancelled'])
+  const clear = handlers.get('meeting:clear-all')
+  assert.equal(clear({ sender: {} }), false)
+  assert.equal(clear(f.event), false, 'Active meeting logs cannot be deleted')
+  f.runtime.current = null
+  assert.equal(clear(f.event), true)
 })

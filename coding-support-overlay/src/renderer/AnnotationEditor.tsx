@@ -250,6 +250,15 @@ export default function AnnotationEditor({ imagePath, onSave, onCancel }: Annota
     if (image) redraw(image, newActions)
   }
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); onCancel() }
+      else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); handleUndo() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [actions, image, onCancel])
+
   // Clear all
   const handleClear = () => {
     setActions([])

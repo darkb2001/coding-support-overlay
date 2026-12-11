@@ -56,7 +56,7 @@ export default function MeetingPreparation({ onReady, onApply, disabled, verifie
   }, [])
 
   async function test() {
-    if (pending.current) return
+    if (pending.current || !model.trim()) return
     pending.current = true
     const request = ++epoch.current
     invalidate()
@@ -101,9 +101,12 @@ export default function MeetingPreparation({ onReady, onApply, disabled, verifie
       <select id="meeting-model" className="meeting-field" value={model} disabled={busy || !models.length}
         onChange={(event) => { setModel(event.target.value); saveText(MODEL_KEY, event.target.value); invalidate(); setMessage('Đã nhớ lựa chọn. Kiểm tra kết nối để sử dụng model này.') }}
         onMouseDown={() => { void window.api.toggleFocusable(true) }} onFocus={() => { void window.api.toggleFocusable(true) }} onBlur={() => { void window.api.toggleFocusable(false) }}>
-        {!models.length && <option value="">{loading ? 'Đang tải model…' : 'Chưa tải được model'}</option>}
+        {!models.includes(model) && <option value={model}>{model || (loading ? 'Đang tải model…' : 'Chưa tải được model')}</option>}
         {groupedModels(models).map(([group, ids]) => <optgroup key={group} label={group}>{ids.map((id) => <option key={id} value={id}>{modelLabel(id)}</option>)}</optgroup>)}
       </select>
+      <input className="meeting-field" aria-label="Model ID thủ công" value={model} disabled={busy} placeholder="Hoặc nhập model ID thủ công"
+        onChange={(event) => { setModel(event.target.value); saveText(MODEL_KEY, event.target.value); invalidate(); setMessage('Đã nhớ lựa chọn. Kiểm tra kết nối để sử dụng model này.') }}
+        onMouseDown={() => { void window.api.toggleFocusable(true) }} onFocus={() => { void window.api.toggleFocusable(true) }} onBlur={() => { void window.api.toggleFocusable(false) }} />
       <div className="meeting-actions">
         <button type="button" onClick={() => { void load() }} disabled={busy}>Tải lại model</button>
         <button type="button" onClick={() => { void test() }} disabled={busy || !model}>{testing ? 'Đang kiểm tra…' : 'Kiểm tra kết nối'}</button>

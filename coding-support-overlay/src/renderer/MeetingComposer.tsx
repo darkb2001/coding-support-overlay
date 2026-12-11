@@ -27,7 +27,8 @@ export default function MeetingComposer({ open, captureTrigger, disabled, onClos
     mounted.current = true
     return () => { mounted.current = false; if (imageRef.current) void discardRef.current(imageRef.current.id).catch(() => {}) }
   }, [])
-  useEffect(() => { if (open) input.current?.focus() }, [open])
+  // No auto-focus on open: focusing here would pull keyboard focus from the
+  // meeting app. The user clicks the field when they want to type.
 
   const capture = useCallback(async () => {
     if (disabled || locked.current) return
@@ -35,7 +36,7 @@ export default function MeetingComposer({ open, captureTrigger, disabled, onClos
     setCapturing(true); setError(null)
     try {
       const attachment = await onCapture()
-      if (mounted.current) { setImage(attachment); input.current?.focus() }
+      if (mounted.current) { setImage(attachment) }
       else await onDiscard(attachment.id)
     } catch (error) {
       if (mounted.current) setError(error instanceof Error ? error.message : String(error))

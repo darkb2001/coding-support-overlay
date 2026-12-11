@@ -5,8 +5,10 @@ const data = source => `data:text/javascript,${encodeURIComponent(source)}`
 const provider = data('export const checkBridge=async()=>globalThis.__replyTest.bridge')
 const ai = data('export const generateReplyHint=(...args)=>globalThis.__replyTest.generate(args)')
 const media = data('export const withMeetingImage=async(id,image,fn)=>fn(image?"/tmp/synthetic.png":undefined)')
+const storage = data('export const appendAnswer=async()=>{}')
 const { createMeetingReplyHandler, MEETING_REPLY_TIMEOUTS } = await import(moduleUrl('../../src/main/meeting/meeting-reply.ts', [
   ["'../cursor-agent'", JSON.stringify(provider)], ["'./suggester'", JSON.stringify(ai)], ["'./meeting-media'", JSON.stringify(media)],
+  ["'./storage'", JSON.stringify(storage)],
   ["'../../shared/meeting-prompt'", JSON.stringify(moduleUrl('../../src/shared/meeting-prompt.ts'))]
 ]))
 const imageId = '11111111-1111-4111-8111-111111111111'
@@ -56,12 +58,17 @@ test('image-only question forwards only main-owned image; old Bridge/disabled vi
   f.state.snapshot = async () => { throw Error('Coding must not read transcript') }
   f.state.memorySummary = () => { throw Error('Coding must not read memory') }
   globalThis.__replyTest.bridge.meetingImages = false
-  assert.match((await f.handler.request(input)).error, /1\.0\.10/)
+  assert.match((await f.handler.request(input)).error, /1\.0\.14/)
   globalThis.__replyTest.bridge = { ok: true, meetingImages: true, visionSupported: false }
   assert.match((await f.handler.request(input)).error, /Vision/)
   assert.equal(f.calls.length, 0)
-  globalThis.__replyTest.bridge.visionSupported = true
+  globalThis.__replyTest.bridge = { ok: true, meetingImages: true, visionSupported: true, model: 'bridge-global' }
   assert.equal((await f.handler.request(input)).ok, true)
+  const replyModel = () => f.events.filter(([name, payload]) => name === 'meeting:reply-hint' && !payload.partial).at(-1)[1].model
+  assert.equal(replyModel(), 'selected-model', 'no vision model keeps the meeting-selected attribution')
+  globalThis.__replyTest.bridge.visionModel = 'vision-selected'
+  assert.equal((await f.handler.request(input)).ok, true)
+  assert.equal(replyModel(), 'vision-selected', 'image attribution uses the configured vision model')
   assert.equal(f.calls[0][8].imagePath, '/tmp/synthetic.png')
   assert.deepEqual(f.calls[0][0], [])
   assert.equal(f.calls[0][1], ''); assert.equal(f.calls[0][3], ''); assert.equal(f.calls[0][4], '')
@@ -106,8 +113,8 @@ test('shared busy guard, language cancellation and Stop suppress stale typed/ima
   assert.deepEqual(f.remembered, [])
 })
 
-test('Chat/image generation has its own 180s budget after preparation, regular Answer remains 60s', async () => {
-  assert.deepEqual(MEETING_REPLY_TIMEOUTS, { preparing: 60000, answer: 60000, manual: 180000 })
+test('Chat/image generation has its own 180s budget after preparation, regular Answer remains 90s', async () => {
+  assert.deepEqual(MEETING_REPLY_TIMEOUTS, { preparing: 60000, answer: 90000, manual: 180000 })
   const f = fixture([], { preparing: 500, answer: 15, manual: 150 })
   f.runtime.realtime.flush = async () => new Promise(resolve => setTimeout(resolve, 100))
   globalThis.__replyTest.generate = async () => {

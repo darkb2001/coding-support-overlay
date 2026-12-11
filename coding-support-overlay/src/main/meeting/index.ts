@@ -18,6 +18,8 @@ let realtime: RealtimeSession | null = null
 let starting = false
 let stopping = false
 let version = 0
+let replyTask: Promise<unknown> | null = null
+let replyToken = 0
 let getWin: () => BrowserWindow | null = () => null
 
 function send(channel: string, payload: unknown): void {
@@ -31,6 +33,12 @@ const replies = createMeetingReplyHandler({
 })
 
 // Synchronous shutdown for closing the window/quitting; suppress late STT/AI results.
+// Used by the overlay close guard: closing the window must never leave a live
+// meeting recording invisibly in the background.
+export function meetingActive(): boolean {
+  return !!current || starting || stopping
+}
+
 export function stopMeetingCapture(): void {
   version++
   replies.cancel()
@@ -114,6 +122,15 @@ export async function stopMeeting(meetingId?: string) {
   stopping = true
   version++
   replies.cancel()
+  if (replyTask) {
+    // A reply stuck in preparation must not block Stop indefinitely. The late
+    // request re-checks closed state before sending, and storage serializes
+    // append/export/delete.
+    await Promise.race([
+      replyTask.catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 1500))
+    ])
+  }
   clearMeetingImages()
   const state = current
   try {
@@ -151,9 +168,19 @@ export function registerMeetingHandlers(getWindow: () => BrowserWindow | null): 
   registerMeetingIpc(getWindow, {
     get current() { return current },
     get realtime() { return realtime },
+    get starting() { return starting },
     get stopping() { return stopping },
     get audio() { return audio },
-    start: startMeeting, stop: stopMeeting, requestHint: replies.request,
+    start: startMeeting, stop: stopMeeting,
+    requestHint: (input?: unknown) => {
+      const token = ++replyToken
+      const task = replies.request(input)
+      const tracked = task.catch(() => {}).finally(() => {
+        if (replyToken === token) replyTask = null
+      })
+      replyTask = tracked
+      return task
+    },
     stopCapture: stopMeetingCapture, cancelHint: replies.cancel, send
   })
 }

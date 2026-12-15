@@ -2,7 +2,7 @@
   "name": "coding-support-bridge",
   "displayName": "Coding Support Bridge",
   "description": "HTTP bridge for Coding Support Overlay to call AI APIs (Gemini, OpenAI, DeepSeek, etc.)",
-  "version": "1.0.16",
+  "version": "1.0.18",
   "engines": {
     "vscode": "^1.90.0"
   },

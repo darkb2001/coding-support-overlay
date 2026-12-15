@@ -90,7 +90,13 @@ export function buildPrompt(recent: Utterance[], rollingSummary = '', responseFo
 // Decode only a JSON reply string, never display the transport envelope or incomplete escapes.
 export function parseReplyPreview(raw: string): string {
   const match = /"reply"\s*:\s*"/.exec(raw)
-  if (!match) return ''
+  if (!match) {
+    const trimmed = raw.trimStart()
+    if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('```')) return ''
+    // Some model responses ignore the JSON envelope; stream plain markdown
+    // instead of leaving the user without a live preview until the final event.
+    return trimmed
+  }
   const start = match.index + match[0].length
   let end = start
   for (; end < raw.length; end++) {

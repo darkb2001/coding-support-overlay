@@ -68,6 +68,17 @@ test('Melia config is bilingual and excludes Enhanced-only parameters', () => {
     assert.equal(enhanced.conversation_config.end_of_utterance_silence_trigger, 1.4)
     assert.ok(enhanced.additional_vocab.some(v => v.content === 'TypeScript'))
     assert.ok(enhanced.additional_vocab.some(v => v.content === 'PostgreSQL'))
+    const api = enhanced.additional_vocab.find(v => v.content === 'API')
+    assert.ok(api?.sounds_like?.includes('A P I'))
+    for (const content of ['SQL', 'PL/SQL', 'JSON', 'XML', 'OOP', 'JVM', 'JPA', 'MDM', 'ETL', 'IBM MQ', 'AWS', 'ECS', 'EKS', 'S3', 'CI/CD', 'CVE', 'POC', 'AI', 'ERP', 'PLM', 'BIM', 'JUnit', 'TestNG', 'JIRA']) {
+      const entry = enhanced.additional_vocab.find(v => v.content === content)
+      assert.ok(entry, `expected curated term ${content}`)
+      assert.ok(Array.isArray(entry.sounds_like) && entry.sounds_like.length > 0, `${content} needs sounds_like`)
+      assert.ok(entry.sounds_like.length <= 5, `${content} sounds_like exceeds Speechmatics guidance`)
+    }
+    for (const removed of ['Kruskal', 'Rabin-Karp', 'ZGC', 'HATEOAS', 'Kotlin']) {
+      assert.equal(enhanced.additional_vocab.some(v => v.content === removed), false, `${removed} should not be in the CV/JD vocabulary`)
+    }
     assert.throws(() => config.speechmaticsConfig('auto'), /cần chọn/)
     const savedVocab = process.env.SPEECHMATICS_ADDITIONAL_VOCAB
     const savedProfile = process.env.SPEECHMATICS_VOCAB_PROFILE
@@ -85,7 +96,7 @@ test('Melia config is bilingual and excludes Enhanced-only parameters', () => {
       const core = config.speechmaticsConfig('en').transcription_config.additional_vocab
       assert.ok(core.length < fullCount)
       assert.ok(core.some(v => v.content === 'Spring Boot'))
-      assert.ok(core.some(v => v.content === 'CQRS'))
+      assert.ok(core.some(v => v.content === 'Kafka'))
       assert.ok(core.some(v => v.content === 'PostgreSQL'))
       assert.equal(core.some(v => v.content === 'Selenium'), false)
     } finally {

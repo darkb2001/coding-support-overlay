@@ -92,6 +92,17 @@ try{
  await send('Page.enable');await send('Runtime.enable')
  await send('Emulation.setDeviceMetricsOverride',{width:880,height:740,deviceScaleFactor:1,mobile:false})
  await send('Page.navigate',{url:`http://127.0.0.1:${port}`});await wait("document.querySelector('.meeting-details')")
+ const cursorChecks=await ev(`(()=>{
+  const probes=['pointer','text','grab','not-allowed','crosshair','wait'].map(value=>{
+   const el=document.createElement('button');el.style.cursor=value;document.body.appendChild(el)
+   const cursor=getComputedStyle(el).cursor;el.remove();return cursor
+  })
+  const real=['button','input','textarea','select'].map(selector=>{
+   const el=document.querySelector(selector);return el?getComputedStyle(el).cursor:'default'
+  })
+  return [...probes,...real]
+ })()`)
+ assert.ok(cursorChecks.every(cursor=>cursor==='default'),`Overlay cursor must stay default everywhere: ${JSON.stringify(cursorChecks)}`)
  const audioFrames=await ev(`(async()=>{
   const {createAudioFrameSource}=await import('/@fs${project}/src/renderer/audio-frame-source.ts');
   const ctx=new AudioContext({sampleRate:16000}), lengths=[];let source;

@@ -489,10 +489,6 @@ export default function App() {
     const prompt = (typeof customPrompt === 'string' && customPrompt.trim())
       ? customPrompt
       : capturePrompt
-    if (prompt.length > 20000) {
-      setNotice('Prompt quá dài (tối đa 20.000 ký tự). Thu gọn rồi thử lại.')
-      return
-    }
 
     const requestId = newMessageId()
     activeRequestIdRef.current = requestId
@@ -537,10 +533,6 @@ export default function App() {
   const handleFollowUp = useCallback(async () => {
     const q = inputValue.trim()
     if (!q || isProcessing) return
-    if (q.length > 20000) {
-      setNotice('Câu hỏi quá dài (tối đa 20.000 ký tự). Thu gọn rồi thử lại.')
-      return
-    }
     const requestId = newMessageId()
     activeRequestIdRef.current = requestId
     const history = buildCodingHistory(messagesStateRef.current as HistoryMessage[])
@@ -581,8 +573,8 @@ export default function App() {
     try {
       const text = await window.api.readClipboard()
       if (!text.trim()) { setNotice('Clipboard trống.'); return }
-      setNotice(text.length >= 20000 ? 'Clipboard dài; đã lấy 20.000 ký tự đầu.' : null)
-      setInputValue(text.slice(0, 20000))
+      setNotice(null)
+      setInputValue(text)
     } catch {
       setNotice('Không đọc được clipboard.')
     }
@@ -606,8 +598,7 @@ export default function App() {
         : ''
       const truncated = context.truncated ? '\n\n[Context was truncated to 16.000 characters.]' : ''
       const text = `${heading}\n\n\`\`\`${language}\n${context.code}\n\`\`\`${diagnostics ? `\n\n${diagnostics}` : ''}${truncated}`
-      if (text.length > 20000) setNotice('Editor context quá dài; đã lấy 20.000 ký tự đầu. Bôi đen đoạn nhỏ hơn nếu cần đủ.')
-      setInputValue(text.slice(0, 20000))
+      setInputValue(text)
     } catch {
       setNotice('Không lấy được code từ Cursor. Kiểm tra Bridge rồi thử lại.')
     }
@@ -779,10 +770,6 @@ export default function App() {
     }
     // Add special prompt to focus on highlighted areas
     const enhancedPrompt = `${annotationPrompt || capturePrompt}\n\nPlease focus on the areas highlighted with rectangles in the image. These areas contain the most important information I need help with.`
-    if (enhancedPrompt.length > 20000) {
-      setNotice('Prompt annotate quá dài (tối đa 20.000 ký tự).')
-      return
-    }
     const requestId = newMessageId()
     activeRequestIdRef.current = requestId
     const history = buildCodingHistory(messagesStateRef.current as HistoryMessage[])

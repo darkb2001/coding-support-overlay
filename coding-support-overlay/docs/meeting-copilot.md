@@ -320,16 +320,18 @@ Enhanced may round it down or suppress a duplicate after automatic endpointing.
 End sends EndOfStream, waits for EndOfTranscript and completes socket closure.
 Quit retains its existing five-second cleanup deadline.
 
-Default **Enhanced** includes a built-in English IT/software dictionary
-(TypeScript, Kubernetes, PostgreSQL, CI/CD, microservices, Spring Boot, CQRS,
-RAG, etc.). It is intentionally English-only: the audio is Vietnamese with
-English technical words. Add account-specific terms with
-`SPEECHMATICS_ADDITIONAL_VOCAB` (content|sounds like). Use
-`SPEECHMATICS_VOCAB_PROFILE=full` (~790 terms, default) or `core` (smaller backend/Java/DB set
-focused on backend/Java/DB/system design/patterns) if first-session
-initialization feels slow. The custom dictionary is Enhanced-only and can add a
-one-time session-start delay; Melia 1 explicitly does not support it. No CV/JD is
-sent to Speechmatics. Optional `SPEECHMATICS_MODEL=melia-1` uses `language=multi`,
+Default **Enhanced** includes a curated English vocabulary tailored to your CV +
+Java Software Engineer / Solution Engineer JDs (Java/Spring, data management/
+integration, Kafka/IBM MQ/Oracle, AWS/Docker/Kubernetes/CI-CD, solution delivery,
+AI agentic engineering). Abbreviations include `sounds_like` pronunciations
+(e.g. API → `A P I`, SQL → `S Q L` / `sequel`). It is intentionally English-only:
+the audio is Vietnamese with English technical words. Add account-specific terms
+with `SPEECHMATICS_ADDITIONAL_VOCAB` (content|sounds like). Use
+`SPEECHMATICS_VOCAB_PROFILE=full` (135 terms, default) or `core` (86
+Java/Data/DB/DevOps terms) if first-session initialization feels slow. The custom
+dictionary is Enhanced-only and can add a one-time session-start delay; Melia 1
+explicitly does not support it. No CV/JD is sent to Speechmatics. Optional
+`SPEECHMATICS_MODEL=melia-1` uses `language=multi`,
 vi/en hints, partials and client energy VAD at ~1.4s. It receives no
 dictionary/max_delay/server silence settings. Enhanced has no Vietnamese-English
 bilingual pack. 9Router/LLM routing, selection and profile flow are unchanged;

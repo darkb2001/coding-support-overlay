@@ -456,10 +456,6 @@ ipcMain.handle('capture-and-ask', async (event, question: unknown, options?: { h
   if (!isOwner(event)) return
   const fallback = 'Analyze this coding problem and provide a clear solution with explanation.'
   const prompt = typeof question === 'string' && question.trim() ? question.trim() : fallback
-  if (prompt.length > 20000) {
-    sendToRenderer('agent-error', { requestId: options?.requestId, error: 'Câu hỏi quá dài (tối đa 20.000 ký tự). Thu gọn prompt rồi thử lại.' })
-    return
-  }
   await triggerCapture(prompt, normalizeRequestHistory(options?.history), options?.requestId)
 })
 
@@ -519,8 +515,8 @@ ipcMain.handle('end-annotation', (event) => {
 ipcMain.handle('send-annotated-screenshot', async (event, imageDataURL: string, question: unknown, options?: { history?: CodingTurn[]; requestId?: string }) => {
   if (!isOwner(event) || !mainWindow || typeof imageDataURL !== 'string') return
   const clientRequestId = isValidRequestId(options?.requestId) ? options.requestId : undefined
-  if (typeof question !== 'string' || !question.trim() || question.length > 20000) {
-    sendToRenderer('agent-error', { requestId: clientRequestId, error: 'Câu hỏi annotate không hợp lệ hoặc quá dài (tối đa 20.000 ký tự).' })
+  if (typeof question !== 'string' || !question.trim()) {
+    sendToRenderer('agent-error', { requestId: clientRequestId, error: 'Câu hỏi annotate không hợp lệ.' })
     return
   }
   // Validate before tearing down the editor: malformed/huge payloads must not
@@ -569,8 +565,8 @@ ipcMain.handle('send-annotated-screenshot', async (event, imageDataURL: string, 
 ipcMain.handle('ask-follow-up', async (event, question: string, options?: { history?: CodingTurn[]; imageToken?: string; requestId?: string }) => {
   if (!isOwner(event) || !mainWindow) return
   const clientRequestId = isValidRequestId(options?.requestId) ? options.requestId : undefined
-  if (typeof question !== 'string' || !question.trim() || question.length > 20000) {
-    sendToRenderer('agent-error', { requestId: clientRequestId, error: 'Câu hỏi không hợp lệ hoặc quá dài (tối đa 20.000 ký tự).' })
+  if (typeof question !== 'string' || !question.trim()) {
+    sendToRenderer('agent-error', { requestId: clientRequestId, error: 'Câu hỏi không hợp lệ.' })
     return
   }
   if (options?.imageToken && !cachedImage(options.imageToken)) {
@@ -614,7 +610,7 @@ ipcMain.handle('cancel-request', (event, reason?: unknown) => {
 
 ipcMain.handle('clipboard:read', (event) => {
   if (!isOwner(event)) return ''
-  return clipboard.readText().slice(0, 20000)
+  return clipboard.readText()
 })
 
 ipcMain.handle('editor:context', async (event) => {

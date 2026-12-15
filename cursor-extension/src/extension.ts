@@ -794,11 +794,6 @@ async function handleAsk(req: AskRequest, res: http.ServerResponse, contexts: Me
     res.end('Invalid question')
     return
   }
-  if (req.question.length > 20000) {
-    res.writeHead(400)
-    res.end('Question too long')
-    return
-  }
   let config = getConfig()
   let meetingContext: string | undefined
   if (req.meetingSession !== undefined) {

@@ -115,6 +115,10 @@ npm run dev
 
 The overlay appears and shows connection status. If connected, you'll see the model name.
 
+For a safe start/stop/restart workflow during interviews, use
+[`scripts/interview-control.sh`](scripts/interview-control.sh) — see the
+[interview runbook](docs/interview-runbook.md).
+
 ---
 
 ## Usage
@@ -170,7 +174,7 @@ SPEECHMATICS_MODEL=enhanced
 SPEECHMATICS_REGION=global
 # Enhanced only; Melia 1 không hỗ trợ custom dictionary.
 # SPEECHMATICS_ADDITIONAL_VOCAB=MyCompany|my company,MyProduct,ServiceName
-# full = ~790 English terms (Java-interview focused); core = backend/Java/DB/system design/patterns only.
+# full = 135 terms tailored to your CV + Java/Solution Engineer JDs; core = 86 Java/data/DB/DevOps terms.
 # SPEECHMATICS_VOCAB_PROFILE=full
 ```
 
@@ -200,15 +204,18 @@ Switching can take several seconds, especially under the two-session quota; it i
 not an instantaneous bilingual model. Auto is not offered; saved Auto becomes Vietnamese.
 
 Microphone capture uses **AudioWorklet / 50ms PCM frames**, not ScriptProcessor.
-Enhanced uses `max_delay=1.5`, server silence endpointing at 1.4s and a built-in
-**English** IT/software dictionary (TypeScript, Kubernetes, PostgreSQL, CI/CD,
-microservices, Spring Boot, CQRS, RAG, etc.). It is intentionally English-only:
-the audio is Vietnamese with English technical words. Add your own terms with
+Enhanced uses `max_delay=1.5`, server silence endpointing at 1.4s and a curated
+**English** vocabulary tailored to your CV + Java Software Engineer / Solution
+Engineer JDs (Java/Spring, data management/integration, Kafka/IBM MQ/Oracle,
+AWS/Docker/Kubernetes/CI-CD, solution delivery, AI agentic engineering).
+Abbreviations carry `sounds_like` spoken forms (e.g. API → `A P I`, SQL → `S Q L`
+/ `sequel`). It is intentionally English-only: the audio is Vietnamese with
+English technical words. Add your own terms with
 `SPEECHMATICS_ADDITIONAL_VOCAB=MyCompany|my company,MyProduct`. The custom
 dictionary is Enhanced-only; Speechmatics Melia 1 does not support it. Use
-`SPEECHMATICS_VOCAB_PROFILE=full` (default, ~790 terms) or `core` (smaller backend/Java/DB set
-focused on backend/Java/DB/system design/patterns) if first-session
-initialization feels slow. The provider caches identical dictionaries. Word-level finals are assembled into turns
+`SPEECHMATICS_VOCAB_PROFILE=full` (default, 135 terms) or `core` (86
+Java/Data/DB/DevOps terms) if first-session initialization feels slow. The
+provider caches identical dictionaries. Word-level finals are assembled into turns
 before persistence/AI; partials remain replaceable previews. Long monologues split
 at ~30s or ~1600 characters. Answer waits for confirmed coverage and streams
 decoded LLM text as it arrives. Optional `SPEECHMATICS_MODEL=melia-1` stays

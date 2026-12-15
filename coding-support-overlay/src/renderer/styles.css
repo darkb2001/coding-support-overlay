@@ -4,6 +4,19 @@
   padding: 0;
 }
 
+/* Keep the cursor shape constant over the whole overlay: no pointer/text/
+   grab/not-allowed/crosshair changes on buttons, inputs, sliders or canvas. */
+*,
+*::before,
+*::after {
+  cursor: default !important;
+}
+
+input[type="range"]::-webkit-slider-thumb,
+input[type="range"]::-moz-range-thumb {
+  cursor: default !important;
+}
+
 :root {
   --bg-primary: rgba(18, 18, 24, 0.92);
   --bg-secondary: rgba(28, 28, 36, 0.95);

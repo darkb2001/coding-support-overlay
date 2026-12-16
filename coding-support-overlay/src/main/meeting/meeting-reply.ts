@@ -68,7 +68,8 @@ export function createMeetingReplyHandler(runtime: Runtime,
           ? 'Analyze the attached coding problem/code. Explain the solution or fix, complexity and edge cases.'
           : 'Phân tích đề bài/code trong ảnh. Giải thích hướng giải hoặc cách sửa, độ phức tạp và edge cases.')
           : context.filter((u) => u.speaker === 'Others').at(-1)?.text ?? '')
-        arm('generating', manual ? timeouts.manual : timeouts.answer)
+        const generationBudget = manual ? timeouts.manual : timeouts.answer
+        arm('generating', generationBudget)
         // Pin attribution to the model that actually starts this request; a
         // live model switch cancels the hint but must not relabel a late answer.
         // The Bridge pins Meeting requests (images included) to the model tested
@@ -81,6 +82,10 @@ export function createMeetingReplyHandler(runtime: Runtime,
           tokenAtStart, (reply) => {
             if (runtime.current === state && !controller.signal.aborted) {
               receivedPreview = true
+              // Streaming is active: the deadline is now an inactivity deadline,
+              // not a total cap on a long answer (long sessions/prompts can stream
+              // beyond the initial budget while still making progress).
+              arm('generating', generationBudget)
               runtime.send('meeting:reply-hint', { reply, model: modelAtStart, question, partial: true })
             }
           }, { coding, question: manual ? question : '', imagePath,

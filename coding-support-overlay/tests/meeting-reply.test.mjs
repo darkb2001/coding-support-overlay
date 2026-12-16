@@ -132,6 +132,38 @@ test('Chat/image generation has its own 180s budget after preparation, regular A
   assert.equal(result.timeoutMs, 20, 'Regular Answer uses its separate, shorter budget')
 })
 
+test('streaming previews extend the Answer deadline so a long active answer is not cut at 90s total', async () => {
+  const f = fixture([{ speaker: 'Others', text: 'Long answer?', ts: 1 }], { preparing: 200, answer: 30, manual: 200 })
+  globalThis.__replyTest.generate = async args => {
+    for (let i = 0; i < 6; i++) {
+      await new Promise(resolve => setTimeout(resolve, 15))
+      args[7](`Partial ${i}`)
+    }
+    return { reply: 'Completed after streaming longer than the timeout window' }
+  }
+  const result = await f.handler.request(f.input)
+  assert.equal(result.ok, true)
+  const replies = f.events.filter(([name]) => name === 'meeting:reply-hint').map(([, payload]) => payload)
+  assert.ok(replies.some(reply => reply.partial))
+  assert.equal(replies.at(-1).partial, undefined)
+  assert.equal(replies.at(-1).reply, 'Completed after streaming longer than the timeout window')
+})
+
+test('streaming previews keep the longer manual Chat/image generation budget', async () => {
+  const f = fixture([], { preparing: 200, answer: 20, manual: 90 })
+  globalThis.__replyTest.generate = async args => {
+    for (let i = 0; i < 6; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      args[7](`Partial ${i}`)
+    }
+    return { reply: 'Long Chat answer completed' }
+  }
+  const result = await f.handler.request({ ...f.input, question: 'Explain this code' })
+  assert.equal(result.ok, true)
+  const replies = f.events.filter(([name]) => name === 'meeting:reply-hint').map(([, payload]) => payload)
+  assert.equal(replies.at(-1).reply, 'Long Chat answer completed')
+})
+
 test('model timeout reports stage and preview progress, aborts once and never retries or saves incomplete history', async () => {
   const f = fixture([], { preparing: 200, answer: 20, manual: 20 })
   let calls = 0, preview = false

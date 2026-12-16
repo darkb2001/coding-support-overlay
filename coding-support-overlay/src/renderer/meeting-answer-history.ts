@@ -10,6 +10,7 @@ export const initialAnswerHistory: AnswerHistory = { pages: [], selected: -1, vi
 export type AnswerHistoryAction =
   | { type: 'start' | 'cancel' | 'clear' | 'reset' }
   | { type: 'preview' | 'complete'; page: AnswerPage }
+  | { type: 'fail'; error: string }
   | { type: 'navigate'; direction: -1 | 1 }
 
 // UI-only session pages, never fed back into the model or persisted to localStorage.
@@ -28,6 +29,17 @@ export function answerHistoryReducer(state: AnswerHistory, action: AnswerHistory
     case 'cancel': return { ...state, pending: false, preview: null,
       view: state.view === 'live' ? (state.pages.length ? 'page' : 'empty') : state.view,
       selected: state.view === 'live' ? state.pages.length - 1 : state.selected }
+    case 'fail': {
+      const error = action.error.trim() || 'Không tạo được câu trả lời.'
+      const partial = state.preview?.reply?.trim() ? state.preview : null
+      const failedPage: AnswerPage = partial
+        ? { ...partial, reply: `${partial.reply}\n\n> ⚠️ ${error}` }
+        : { reply: `⚠️ ${error}` }
+      const follow = !state.pending || state.view === 'live'
+      return { ...state, pages: [...state.pages, failedPage],
+        selected: follow ? state.pages.length : state.selected,
+        view: follow ? 'page' : state.view, pending: false, preview: null }
+    }
     case 'clear': return { ...state, view: 'empty' }
     case 'navigate': {
       const total = state.pages.length + (state.pending ? 1 : 0)

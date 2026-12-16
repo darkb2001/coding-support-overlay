@@ -93,11 +93,11 @@ export function createLiveActions(createController, { onFinal, onDraft, onError 
             failure = `Answer missing streamed preview or unique final (${JSON.stringify({ previewEvents: job.previewEvents, finalEvents: job.finalEvents, replyChars: job.reply.length, replyStart: job.reply.slice(0, 120) })})`
           } else job.ok = true
         }
+        if (failure) throw new Error(failure)
         const { task: _task, started: _started, ...record } = job
         answers.push(record)
-        console.log(JSON.stringify({ answer: { label, language: job.language, ok: job.ok, cancelled: job.cancelled, failed: !!failure,
+        console.log(JSON.stringify({ answer: { label, language: job.language, ok: job.ok, cancelled: job.cancelled, failed: false,
           firstPreviewMs: job.firstPreviewMs, durationMs: job.durationMs, previewEvents: job.previewEvents } }))
-        if (failure) throw new Error(failure)
       }).catch(error => fail(error.message)).finally(() => { if (active === job) active = null })
     },
     get busy() { return active !== null || pendingSwitch !== null },

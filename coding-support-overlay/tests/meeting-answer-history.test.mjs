@@ -46,6 +46,36 @@ test('Next returns to live preview; cancellation/error drops only preview, never
   assert.equal(view(failedFirst).answer.reply, null); assert.equal(failedFirst.pages.length, 0)
 })
 
+test('failed Answer keeps partial/error visible as a new page instead of jumping to an older answer', () => {
+  let state = complete(empty, 1)
+  state = reduce(state, { type: 'start' })
+  state = reduce(state, { type: 'preview', page: { reply: 'Partial answer', model: 'Model', question: 'Q2' } })
+  state = reduce(state, { type: 'fail', error: 'read ETIMEDOUT' })
+  assert.equal(state.pages.length, 2)
+  assert.equal(view(state).label, '2 / 2')
+  assert.match(view(state).answer.reply, /Partial answer/)
+  assert.match(view(state).answer.reply, /read ETIMEDOUT/)
+  assert.equal(view(state).answer.question, 'Q2')
+  assert.equal(view(state).isPreview, false)
+
+  state = reduce(state, { type: 'start' })
+  state = reduce(state, { type: 'fail', error: 'Bridge timeout' })
+  assert.equal(state.pages.length, 3)
+  assert.equal(view(state).label, '3 / 3')
+  assert.match(view(state).answer.reply, /Bridge timeout/)
+
+  state = reduce(state, { type: 'start' })
+  state = nav(state, -1)
+  assert.equal(view(state).label, '3 / 3')
+  assert.match(view(state).answer.reply, /Bridge timeout/)
+  state = reduce(state, { type: 'fail', error: 'Late failure' })
+  assert.equal(state.pages.length, 4)
+  assert.equal(view(state).label, '3 / 4', 'browsing an older page is not hijacked by a failure')
+  assert.match(view(state).answer.reply, /Bridge timeout/)
+  state = nav(state, 1)
+  assert.match(view(state).answer.reply, /Late failure/)
+})
+
 test('Clear hides display, navigation restores pages; all session pages retained until reset', () => {
   let state = empty
   for (let i = 0; i < 350; i++) state = complete(state, i)

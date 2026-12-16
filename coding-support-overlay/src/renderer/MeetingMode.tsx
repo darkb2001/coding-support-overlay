@@ -285,14 +285,21 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
       if (!question) await recorderRef.current?.flush() // Regular Answer still needs unfinished mic context.
       const res = await window.api.meeting.requestHint(promptAtClick)
       if (mountedRef.current && runningRef.current && meetingIdRef.current === meetingId && !res.ok) {
-        updateAnswers({ type: 'cancel' }) // Discard only preview; keep completed pages.
-        if (!res.cancelled) setError(res.error || 'Không tạo được gợi ý')
+        const detail = res.error || 'Không tạo được gợi ý'
+        if (res.cancelled) updateAnswers({ type: 'cancel' })
+        else {
+          // Keep the failed attempt visible (with any partial preview) so the
+          // panel does not jump back to an older answer when a stream fails.
+          updateAnswers({ type: 'fail', error: detail })
+          setError(detail)
+        }
       }
       return res.ok && runningRef.current && meetingIdRef.current === meetingId
     } catch (e) {
       if (mountedRef.current && meetingIdRef.current === meetingId) {
-        updateAnswers({ type: 'cancel' })
-        setError(e instanceof Error ? e.message : String(e))
+        const detail = e instanceof Error ? e.message : String(e)
+        updateAnswers({ type: 'fail', error: detail })
+        setError(detail)
       }
       return false
     } finally {

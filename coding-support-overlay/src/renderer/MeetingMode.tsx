@@ -25,6 +25,9 @@ const STATUS_LABEL: Record<string, string> = {
   stopped: 'Stopped'
 }
 
+const isEditable = (target: EventTarget | null) =>
+  target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"]')
+
 export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
   opacity: number; onOpacity: (value: number) => void; onLiveChange: (live: boolean) => void
 }) {
@@ -54,8 +57,9 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
   answerKeyRef.current = answerView.key
   useEffect(() => { setCopied(false) }, [answerView.key])
   const [hintLoading, setHintLoading] = useState(false)
-  const hintInFlightRef = useRef(false)
+  const activeHintRef = useRef<{ cancelled: boolean } | null>(null)
   const [showHistory, setShowHistory] = useState(false)
+  const closeHistory = useCallback(() => setShowHistory(false), [])
   const [liveDraft, setLiveDraft] = useState(() => storedText('coding-support.meeting-live-draft.v1', 'true') !== 'false')
   useEffect(() => { saveText('coding-support.meeting-live-draft.v1', String(liveDraft)) }, [liveDraft])
   const [draftText, setDraftText] = useState('')
@@ -78,17 +82,16 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
       // Keep the last requested hint visible while the user reads it.
     })
     const offH = window.api.meeting.onReplyHint((res) => {
-      if (!runningRef.current) return
+      if (!runningRef.current || !activeHintRef.current) return
       updateAnswers({ type: res.partial ? 'preview' : 'complete', page: { reply: res.reply || '', model: res.model, question: res.question } })
-      if (!res.partial) setHintLoading(false)
     })
     const offSt = window.api.meeting.onStatus((s) => {
       setStatus(s)
-      if (s === 'suggesting') setHintLoading(true)
       if (s === 'stopped') {
         updateAnswers({ type: 'reset' })
         const wasRunning = runningRef.current
         runningRef.current = false
+        activeHintRef.current = null
         backendStartedRef.current = false
         void recorderRef.current?.stop(false).catch(() => {})
         recorderRef.current = null
@@ -166,6 +169,7 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
   const handleStart = useCallback(async () => {
     if (busyRef.current || runningRef.current || !prepared) return
     busyRef.current = true
+    activeHintRef.current = null
     setIsBusy(true)
     setError(null)
     updateAnswers({ type: 'reset' })
@@ -240,7 +244,9 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
   const handleStop = useCallback(async () => {
     if (busyRef.current) return
     busyRef.current = true
+    activeHintRef.current = null
     setIsBusy(true)
+    setHintLoading(false)
     try {
       // Even if mic teardown fails, the backend must still release system capture.
       await recorderRef.current?.stop().catch((e) => {
@@ -270,38 +276,57 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
 
   const handleRequestHint = useCallback(async (question?: { question: string; imageId?: string }) => {
     const meetingId = meetingIdRef.current
-    if (hintInFlightRef.current || hintLoading || !runningRef.current || busyRef.current || !meetingId) return false
-    hintInFlightRef.current = true
-    setError(null)
+    if (activeHintRef.current || !runningRef.current || busyRef.current || !meetingId) return false
+    const attempt = { cancelled: false }
+    activeHintRef.current = attempt
+    const isCurrent = () => activeHintRef.current === attempt && mountedRef.current && runningRef.current && meetingIdRef.current === meetingId
     setHintLoading(true)
     updateAnswers({ type: 'start' })
     const promptAtClick = { brief: replyPrompt, responseFormat, meetingId, ...question }
     try {
       // Explicit Chat/image questions must not depend on local mic flush readiness.
       if (!question) await recorderRef.current?.flush() // Regular Answer still needs unfinished mic context.
-      const res = await window.api.meeting.requestHint(promptAtClick)
-      if (mountedRef.current && runningRef.current && meetingIdRef.current === meetingId && !res.ok) {
-        updateAnswers({ type: 'cancel' }) // Discard only preview; keep completed pages.
-        if (!res.cancelled) setError(res.error || 'Không tạo được gợi ý')
-      }
-      return res.ok && runningRef.current && meetingIdRef.current === meetingId
-    } catch (e) {
-      if (mountedRef.current && meetingIdRef.current === meetingId) {
+      if (!isCurrent()) return false
+      if (attempt.cancelled) {
         updateAnswers({ type: 'cancel' })
-        setError(e instanceof Error ? e.message : String(e))
+        return false
+      }
+      const res = await window.api.meeting.requestHint(promptAtClick)
+      if (!isCurrent()) return false
+      if (!res.ok) {
+        const detail = res.error || 'Không tạo được gợi ý'
+        if (res.cancelled) updateAnswers({ type: 'cancel' })
+        else {
+          // Keep the failed attempt visible (with any partial preview) so the
+          // panel does not jump back to an older answer when a stream fails.
+          updateAnswers({ type: 'fail', error: detail, question: question?.question })
+        }
+      }
+      return res.ok
+    } catch (e) {
+      if (isCurrent()) {
+        const detail = e instanceof Error ? e.message : String(e)
+        if (attempt.cancelled) updateAnswers({ type: 'cancel' })
+        else {
+          updateAnswers({ type: 'fail', error: detail, question: question?.question })
+        }
       }
       return false
     } finally {
-      hintInFlightRef.current = false
-      if (mountedRef.current && meetingIdRef.current === meetingId) setHintLoading(false)
+      // A stopped meeting's promise may settle while the next answer is pending.
+      if (activeHintRef.current === attempt) {
+        activeHintRef.current = null
+        if (mountedRef.current) setHintLoading(false)
+      }
     }
-  }, [hintLoading, replyPrompt, responseFormat])
+  }, [replyPrompt, responseFormat])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       runningRef.current = false
+      activeHintRef.current = null
       void recorderRef.current?.stop(false).catch(() => {})
       recorderRef.current = null
       if (backendStartedRef.current) {
@@ -320,6 +345,13 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
     return off
   }, [])
 
+  const handleCancelHint = useCallback(() => {
+    const attempt = activeHintRef.current
+    if (!attempt || attempt.cancelled) return
+    attempt.cancelled = true
+    void window.api.meeting.cancelHint().catch(() => {})
+  }, [])
+
   const copyHint = useCallback(() => {
     if (!replyHint) return
     const pageKey = answerView.key
@@ -335,10 +367,13 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
   const prompt = { value: replyPrompt, onChange: setReplyPrompt, responseFormat, onFormatChange: setResponseFormat, disabled: isBusy || hintLoading }
   return (
     <div className="meeting-shell" style={{ '--overlay-opacity': opacity } as React.CSSProperties}
-      onMouseDownCapture={() => { void window.api.toggleFocusable(true) }}
-      onFocusCapture={() => { void window.api.toggleFocusable(true) }}
-      onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) void window.api.toggleFocusable(false) }}>
-      {showHistory ? <MeetingHistory onClose={() => setShowHistory(false)} /> : isRecording ?
+      // Same as HEAD, but only text entry takes keyboard focus; buttons never do.
+      onFocusCapture={(event) => { if (isEditable(event.target)) void window.api.toggleFocusable(true) }}
+      onMouseDownCapture={(event) => { if (isEditable(event.target)) void window.api.toggleFocusable(true) }}
+      onBlurCapture={(event) => {
+        if (isEditable(event.target) && !event.currentTarget.contains(event.relatedTarget as Node | null)) void window.api.toggleFocusable(false)
+      }}>
+      {showHistory ? <MeetingHistory onClose={closeHistory} currentMeetingId={isRecording ? meetingIdRef.current : undefined} /> : isRecording ?
         <MeetingWorkspace model={prepared?.model} language={language} prompt={prompt} transcript={transcript}
           opacity={opacity} onOpacity={onOpacity}
           micMuted={micMuted} onMicToggle={() => {
@@ -352,9 +387,10 @@ export default function MeetingMode({ opacity, onOpacity, onLiveChange }: {
             onPrevious: () => updateAnswers({ type: 'navigate', direction: -1 }),
             onNext: () => updateAnswers({ type: 'navigate', direction: 1 }) }}
           busy={isBusy} hintLoading={hintLoading}
-          status={STATUS_LABEL[status] ?? status} error={error} level={level} systemLevel={systemLevel}
+          status={STATUS_LABEL[status] ?? status} error={error} onDismissError={() => setError(null)} level={level} systemLevel={systemLevel}
           draftText={draftText} othersDraft={othersDraft} liveDraft={liveDraft} copied={copied} onLanguage={handleLanguageChange}
           onModel={handleModelChange} onHint={() => { void handleRequestHint() }} onStop={handleStop}
+          onCancelHint={handleCancelHint}
           onQuestion={(question, imageId) => handleRequestHint({ question, imageId })}
           onCapture={async () => {
             const id = meetingIdRef.current

@@ -37,22 +37,41 @@ const appMode=new URLSearchParams(location.search).has('app')
 if(appMode){
  localStorage.setItem('coding-support.mode.v1','meeting')
  const f=window.fixture
- Object.assign(f,{starts:0,stops:0,recorderStops:0,flushes:0,modelCalls:[],languages:[],layouts:[],failModel:false,failLanguage:false,questions:[],captures:0,discards:[]})
+ Object.assign(f,{starts:0,stops:0,recorderStops:0,flushes:0,modelCalls:[],languages:[],layouts:[],failModel:false,failLanguage:false,questions:[],captures:0,discards:[],followups:[],cancels:0,captureDisplays:[],captureRequests:[],focusable:[],clipboard:'const pasted = 42;'})
+ window.api.toggleFocusable=async value=>{f.focusable.push(value)}
  const listen=name=>cb=>{f[name]=cb;return()=>{delete f[name]}}
  Object.assign(window.api,{
   setLayout:async layout=>{f.layouts.push(layout)},setMinimized:async value=>{f.minimized=value},
   onChunk:listen('chunk'),onStatus:listen('agentStatus'),onError:listen('agentError'),
+ onScreenshotReady:listen('screenshotReady'),
+ onCaptureShortcut:listen('captureShortcut'),
+ captureAndAsk:async(prompt,history)=>{f.captureRequests.push({prompt,history});f.agentStatus?.('thinking')},
+ cancelRequest:async()=>{f.cancels++;f.agentStatus?.('cancelled');return true},
+ readClipboard:async()=>f.clipboard,
+ readEditorContext:async()=>({ok:true,file:'src/demo.ts',language:'typescript',line:2,selected:false,code:'const demo = 1;',truncated:false,diagnostics:[{severity:'error',line:2,message:'Synthetic diagnostic'}]}),
+ listDisplays:async()=>[{id:'display-1',label:'Synthetic Main',primary:true,width:1920,height:1080}],
+ setCaptureDisplay:async id=>{f.captureDisplays.push(id);return true},
+ askFollowUp:async(question,options)=>{f.followups.push({question,options});f.agentStatus?.('thinking')},
   session:{getActiveId:async()=>null,createNew:async()=>({id:'coding-fixture',messages:[]}),getAll:async()=>[],update:async()=>null},
  })
  window.api.bridge.status=async()=>({ok:true,hasKey:true,verified:true})
  Object.assign(window.api.meeting,{
-  start:async()=>{f.starts++;return {ok:true,backend:'speechmatics',meetingId:'interview-fixture'}},
+  start:async()=>{f.starts++;return {ok:true,backend:'speechmatics',meetingId:f.starts===1?'interview-fixture':'interview-fixture-'+f.starts}},
   stop:async id=>{f.stops++;f.stoppedId=id;return {ok:true}},
   setModel:async(id,selection)=>{f.modelCalls.push({id,selection});return f.failModel?{ok:false,error:'Fixture model rejected'}:{ok:true,selection}},
   setLanguage:async(language,meetingId)=>{f.languages.push(language);f.languageMeetingId=meetingId;if(f.delayLanguage)await new Promise(resolve=>{f.releaseLanguage=resolve});return f.failLanguage?{ok:false,error:'Fixture language rejected'}:{ok:true,language}},
   capture:async()=>{f.captures++;return {ok:true,attachment:{id:'11111111-1111-4111-8111-111111111111',display:'Synthetic code screen',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg=='}}},
   discardImage:async(id,imageId)=>{f.discards.push({id,imageId});return {ok:true}},
-  requestHint:async input=>{f.status('suggesting');if(input.question!==undefined||input.imageId){f.questions.push(input);if(f.failQuestion)return {ok:false,error:'Fixture question rejected'};if(f.delayQuestion){f.reply({reply:'Question preview',partial:true});await new Promise(resolve=>{f.releaseQuestion=resolve})}}f.reply({reply:f.answerText||'Lifecycle answer',model:f.answerModel||'vibe-daily',question:input.question||'Lifecycle question'});f.status('idle');return {ok:true}},
+  requestHint:async input=>{
+    (f.hints??=[]).push(input);f.status('suggesting');
+    if(f.holdOldMeetingHint){f.holdOldMeetingHint=false;return new Promise(resolve=>{f.releaseOldMeetingHint=resolve})}
+    if(input.question!==undefined||input.imageId){
+      f.questions.push(input);if(f.failQuestion)return {ok:false,error:'Fixture question rejected'};
+      if(f.delayQuestion){f.reply({reply:'Question preview',partial:true});await new Promise(resolve=>{f.releaseQuestion=resolve})}
+    }else if(f.delayAnswer){f.reply({reply:'Streaming preview',partial:true});await new Promise(resolve=>{f.releaseAnswer=resolve})}
+    f.reply({reply:f.answerText||'Lifecycle answer',model:f.answerModel||'vibe-daily',question:input.question||'Lifecycle question'});
+    f.status('idle');return {ok:true};
+  },
   history:async()=>[],onTranscript:listen('transcript'),onReplyHint:listen('reply'),onStatus:listen('status'),onError:listen('error'),onAudioLevel:listen('level'),onDraft:listen('draft'),onHintShortcut:listen('hintShortcut')
  })
 }
@@ -82,6 +101,17 @@ try{
  await send('Page.enable');await send('Runtime.enable')
  await send('Emulation.setDeviceMetricsOverride',{width:880,height:740,deviceScaleFactor:1,mobile:false})
  await send('Page.navigate',{url:`http://127.0.0.1:${port}`});await wait("document.querySelector('.meeting-details')")
+ const cursorChecks=await ev(`(()=>{
+  const probes=['pointer','text','grab','not-allowed','crosshair','wait'].map(value=>{
+   const el=document.createElement('button');el.style.cursor=value;document.body.appendChild(el)
+   const cursor=getComputedStyle(el).cursor;el.remove();return cursor
+  })
+  const real=['button','input','textarea','select'].map(selector=>{
+   const el=document.querySelector(selector);return el?getComputedStyle(el).cursor:'default'
+  })
+  return [...probes,...real]
+ })()`)
+ assert.ok(cursorChecks.every(cursor=>cursor==='default'),`Overlay cursor must stay default everywhere: ${JSON.stringify(cursorChecks)}`)
  const audioFrames=await ev(`(async()=>{
   const {createAudioFrameSource}=await import('/@fs${project}/src/renderer/audio-frame-source.ts');
   const ctx=new AudioContext({sampleRate:16000}), lengths=[];let source;
@@ -218,23 +248,37 @@ try{
  await ev("for(let i=0;i<2000;i++)window.fixture.transcript({speaker:i%2?'Me':'Others',text:'Soak UI turn '+i,ts:10000+i})");await frames()
  if(await ev("!document.querySelector('.meeting-transcript')")){await click('Hội thoại');await frames()}
  assert.equal(await ev("document.querySelectorAll('.meeting-transcript > p').length"),300)
- await ev("window.fixture.status('suggesting');window.fixture.reply({reply:'Streaming preview',model:'cx/gpt-5.5',partial:true})");await frames()
+ await ev('window.fixture.delayAnswer=true');await click('Answer');await wait('window.fixture.releaseAnswer')
  assert.ok(await ev("document.querySelector('.meeting-answer-content').textContent.includes('Streaming preview')"))
  assert.equal(await ev("document.querySelector('.meeting-toolbar .meeting-primary').disabled"),true)
- await ev("window.fixture.reply({reply:'Streaming complete',model:'cx/gpt-5.5'})");await frames()
+ assert.ok(await ev("document.querySelector('.meeting-actions').textContent.includes('Dừng soạn')"))
+ await ev("window.fixture.delayAnswer=false;window.fixture.releaseAnswer()");await frames()
  assert.equal(await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Answer')).disabled"),false)
  await checkMeetingComposer({ ev, click, change, frames, wait, send, shot })
  await checkMeetingAnswerPages({ ev, click, change, frames, wait, send, shot })
+ await ev('window.fixture.holdOldMeetingHint=true');await click('Answer');await wait('window.fixture.releaseOldMeetingHint')
  await click('Kết thúc');await wait("document.querySelector('.meeting-details')")
  assert.equal(await ev('window.fixture.stops'),1)
  assert.equal(await ev('window.fixture.stoppedId'),'interview-fixture')
  assert.equal(await ev('window.fixture.recorderStops'),1)
  assert.equal(await ev('window.fixture.starts'),1)
- // A native stop while collapsed may change session state but must not enlarge the bar.
  await click('Tiếp theo');await wait("document.querySelector('#meeting-model option')")
  await click('Kiểm tra kết nối');await frames();await click('Bắt đầu phiên');await wait("document.querySelector('.meeting-toolbar')")
  assert.equal(await ev("document.querySelector('.meeting-mic-toggle').getAttribute('aria-pressed')"),'false','New Meeting starts with mic enabled')
  assert.equal(await ev("document.querySelector('.meeting-answer-pages span').textContent"),'0 / 0','New Meeting resets answer pages')
+ await ev("window.fixture.delayAnswer=true;window.fixture.answerText='NEW MEETING ANSWER';delete window.fixture.releaseAnswer")
+ await click('Answer');await wait('window.fixture.releaseAnswer')
+ assert.equal(await ev('window.fixture.hints.at(-1).meetingId'),'interview-fixture-2')
+ const hintCount = await ev('window.fixture.hints.length')
+ await ev("window.fixture.releaseOldMeetingHint({ok:false,error:'LATE OLD MEETING ERROR'})");await frames()
+ assert.equal(await ev("document.querySelector('.meeting-answer').getAttribute('aria-busy')"),'true')
+ assert.ok(await ev("!document.body.textContent.includes('LATE OLD MEETING ERROR')"))
+ await ev('window.fixture.hintShortcut();window.fixture.hintShortcut()');await frames()
+ assert.equal(await ev('window.fixture.hints.length'),hintCount,'Late completion cannot unlock a newer Answer for duplicate shortcuts')
+ await ev('window.fixture.delayAnswer=false;window.fixture.releaseAnswer()')
+ await wait("document.querySelector('.meeting-answer-content')?.textContent.includes('NEW MEETING ANSWER')")
+ assert.equal(await ev("document.querySelector('.meeting-answer-pages span').textContent"),'1 / 1')
+ // A native stop while collapsed may change session state but must not enlarge the bar.
  await click('Thu gọn');await wait("document.querySelector('button[title=\"Expand\"]')")
  const layoutsBeforeStop=await ev('window.fixture.layouts.length')
  await ev("window.fixture.status('stopped')");await frames()
@@ -243,6 +287,62 @@ try{
  await wait("!document.querySelector('button[title=\"Expand\"]')")
  assert.equal(await ev('window.fixture.layouts.at(-1)'),'setup')
  assert.equal(await ev('window.fixture.stops'),1)
+ // Coding mode: text-only follow-up by default, opt-in screenshot, clipboard and Stop.
+ await send('Emulation.setDeviceMetricsOverride',{width:440,height:620,deviceScaleFactor:1,mobile:false})
+ await click('Coding');await wait("document.querySelector('textarea[placeholder^=\"Follow-up\"]')")
+ assert.equal(await ev("window.fixture.layouts.at(-1)"),'coding')
+ await ev("window.fixture.screenshotReady({token:'img-1',display:'Synthetic Main'})");await frames()
+ assert.ok(await ev("document.body.textContent.includes('Ảnh gần nhất')"))
+ assert.ok(await ev("document.body.textContent.includes('text-only, nhanh hơn')"))
+ assert.equal(await ev("document.querySelector('input[aria-label=\"Dùng ảnh này\"]').checked"),false)
+ // First follow-up must be text-only even though a screenshot exists.
+ await ev(`(()=>{const t=document.querySelector('textarea[placeholder^="Follow-up"]');const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;set.call(t,'explain the previous answer');t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`)
+ await wait('window.fixture.followups.length===1')
+ assert.equal(await ev('window.fixture.followups[0].question'),'explain the previous answer')
+ assert.equal(await ev('window.fixture.followups[0].options.imageToken'),undefined)
+ assert.equal(await ev('typeof window.fixture.followups[0].options.requestId'),'string')
+ assert.ok(Array.isArray(await ev('window.fixture.followups[0].options.history')))
+ assert.ok(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Dừng'))"))
+ await ev("window.fixture.chunk(String.fromCharCode(0)+'NEW_MESSAGE'+String.fromCharCode(0));window.fixture.chunk('Hello ');window.fixture.chunk('stream')")
+ await wait("document.body.textContent.includes('Hello stream')")
+ await ev("window.fixture.agentStatus('done')");await frames()
+ assert.ok(await ev("document.body.textContent.includes('Coding Support')"))
+ // Explicit opt-in sends the cached screenshot for that turn only.
+ await ev("document.querySelector('input[aria-label=\"Dùng ảnh này\"]').click()");await frames()
+ assert.equal(await ev("document.querySelector('input[aria-label=\"Dùng ảnh này\"]').checked"),true)
+ await ev(`(()=>{const t=document.querySelector('textarea[placeholder^="Follow-up"]');const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;set.call(t,'second question');t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`)
+ await wait('window.fixture.followups.length===2')
+ assert.equal(await ev('window.fixture.followups[1].options.imageToken'),'img-1')
+ assert.equal(await ev("document.querySelector('input[aria-label=\"Dùng ảnh này\"]').checked"),false)
+ await ev("window.fixture.agentStatus('done')");await frames()
+ await click('Bỏ');await frames()
+ assert.ok(await ev("!document.body.textContent.includes('Ảnh gần nhất')"))
+ await ev(`(()=>{const t=document.querySelector('textarea[placeholder^="Follow-up"]');const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;set.call(t,'third question');t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`)
+ await wait('window.fixture.followups.length===3')
+ assert.equal(await ev('window.fixture.followups[2].options.imageToken'),undefined)
+ await click('Dừng');await wait('window.fixture.cancels===1');await frames()
+ await click('📋');await frames()
+ assert.equal(await ev("document.querySelector('textarea[placeholder^=\"Follow-up\"]').value"),'const pasted = 42;')
+ await wait('window.fixture.focusable.at(-1)===true')
+ await click('📄');await frames()
+ await wait('window.fixture.focusable.at(-1)===true')
+ const editorContext = await ev("document.querySelector('textarea[placeholder^=\"Follow-up\"]').value")
+ assert.ok(editorContext.includes('Code around line 2'))
+ assert.ok(editorContext.includes('const demo = 1;'))
+ assert.ok(editorContext.includes('Synthetic diagnostic'))
+ await ev("document.querySelector('button[title=\"Settings\"]').click()");await wait("document.querySelector('#capture-display-select')")
+ await frames()
+ assert.ok(await ev("document.querySelector('#capture-display-select option[value=\"display-1\"]').textContent.includes('Synthetic Main')"))
+ await change('#capture-display-select','display-1');await frames()
+ assert.ok((await ev('window.fixture.captureDisplays')).includes('display-1'))
+ await ev("window.fixture.captureShortcut()");await wait('window.fixture.captureRequests.length===1')
+ assert.equal(await ev('window.fixture.captureRequests[0].prompt'),'Analyze this coding problem and provide a clear solution with explanation.')
+ assert.ok(Array.isArray(await ev('window.fixture.captureRequests[0].history')))
+ await ev("document.querySelector('button[title=\"Sessions\"]').click()");await wait("document.querySelector('.session-sidebar')")
+ await ev("document.querySelector('button[title=\"Settings\"]').click()");await frames()
+ assert.equal(await ev("!!document.querySelector('.session-sidebar')"),false)
+ assert.ok(await ev("!!document.querySelector('#capture-display-select')"))
+ await click('Dừng');await wait('window.fixture.cancels===2');await frames()
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({ok:true,scope:'Production React components with local fixture API; actual AudioWorklet with generated oscillator. No private capture/provider/native-hide simulation claimed as live.',checks:['Details, format and model survive reload','Reload does not restore verification','Gemini 3.7 and GPT/Codex option groups','Start and live Apply require testing','Switch retains old answer attribution','Opacity persisted','Hide dispatch','Quit dispatch, disabled state and narrow-screen access','Drag CSS','400px no overflow; primary action reachable','Provider dropdown and saved input','Production App: prepared setup survives collapse','Production App: 3 collapse/expand cycles retain interview, recorder, transcript and answer','Production App: history return preserves session','Live model and language changes, rejected changes preserve active settings','Language switch retains completed answer','Copy success and permission failure; Clear only clears answer','Explicit stop called once with correct meeting ID','Backend stop while collapsed does not enlarge window','Speechmatics partial previews for both speakers replace and clear independently','Actual Chrome AudioWorklet: generated oscillator, 50ms frames and flush','Language-switch pending status and session ID binding','2000 UI events retain only 300 rendered turns','Streaming LLM preview keeps Answer disabled until final','Meeting Chat: multiline code, failure retains draft, streaming busy guard, session ID, explicit image preview/remove/send and Ctrl+Enter follow-up without resending image; 400px fits','Mic toggle: independent from Others/AI, survives collapse, suppresses muted draft, resets on next Meeting','300px answer / 220px content remain visible with 400px image composer; controls scroll separately','Answer pages: back/next, model attribution, Copy selected, Clear without deletion, collapse/History retention, pending preview does not steal browsing, 400px fit and next Meeting reset','Screenshot/typed follow-up Send bypass failed mic flush; regular Answer still flushes and reports failure','No uncaught browser errors'],screenshots:root},null,2))
+ console.log(JSON.stringify({ok:true,scope:'Production React components with local fixture API; actual AudioWorklet with generated oscillator. No private capture/provider/native-hide simulation claimed as live.',checks:['Details, format and model survive reload','Reload does not restore verification','Gemini 3.7 and GPT/Codex option groups','Start and live Apply require testing','Switch retains old answer attribution','Opacity persisted','Hide dispatch','Quit dispatch, disabled state and narrow-screen access','Drag CSS','400px no overflow; primary action reachable','Provider dropdown and saved input','Production App: prepared setup survives collapse','Production App: 3 collapse/expand cycles retain interview, recorder, transcript and answer','Production App: history return preserves session','Live model and language changes, rejected changes preserve active settings','Language switch retains completed answer','Copy success and permission failure; Clear only clears answer','Explicit stop called once with correct meeting ID','Backend stop while collapsed does not enlarge window','Speechmatics partial previews for both speakers replace and clear independently','Actual Chrome AudioWorklet: generated oscillator, 50ms frames and flush','Language-switch pending status and session ID binding','2000 UI events retain only 300 rendered turns','Streaming LLM preview exposes Stop; Answer re-enables after final','Meeting Chat: multiline code, failure retains draft, streaming busy guard, session ID, explicit image preview/remove/send and Ctrl+Enter follow-up without resending image; 400px fits','Mic toggle: independent from Others/AI, survives collapse, suppresses muted draft, resets on next Meeting','300px answer / 220px content remain visible with 400px image composer; controls scroll separately','Answer pages: back/next, model attribution, Copy selected, Clear without deletion, collapse/History retention, pending preview does not steal browsing, 400px fit and next Meeting reset','Screenshot/typed follow-up Send bypass failed mic flush; regular Answer still flushes and reports failure','Coding: follow-up is text-only by default, opt-in screenshot sends once then resets, bounded history, chip removal prevents replay, Stop cancels, clipboard paste, active editor context, fixed-display setting and ⌘⇧S saved prompt work','No uncaught browser errors'],screenshots:root},null,2))
 }finally{ws?.close();chrome.kill('SIGTERM');await server.close()}

@@ -60,14 +60,47 @@ async function fixture(t, { ready = true, acknowledge = true } = {}) {
 const transcript = (message, text, start = 0, end = 0.1) => ({ message, metadata: { transcript: text, start_time: start, end_time: end } })
 
 test('Melia config is bilingual and excludes Enhanced-only parameters', () => {
-  const saved = process.env.SPEECHMATICS_MODEL
+  const keys = ['SPEECHMATICS_MODEL', 'SPEECHMATICS_VOCAB_PROFILE', 'SPEECHMATICS_ADDITIONAL_VOCAB']
+  const saved = keys.map(key => [key, process.env[key]])
   try {
     delete process.env.SPEECHMATICS_MODEL
+    delete process.env.SPEECHMATICS_VOCAB_PROFILE
+    delete process.env.SPEECHMATICS_ADDITIONAL_VOCAB
+    assert.deepEqual(config.speechmaticsConfig('vi').transcription_config.additional_vocab.map(v => v.content),
+      ['TypeScript', 'JavaScript', 'React', 'Node.js', 'PostgreSQL', 'Redis', 'Docker', 'Kubernetes', 'GraphQL', 'REST API', 'CI/CD', 'AWS', 'GitHub'])
+    process.env.SPEECHMATICS_VOCAB_PROFILE = 'full'
     const enhanced = config.speechmaticsConfig('vi').transcription_config
     assert.equal(enhanced.model, 'enhanced')
     assert.equal(enhanced.conversation_config.end_of_utterance_silence_trigger, 1.4)
     assert.ok(enhanced.additional_vocab.some(v => v.content === 'TypeScript'))
+    assert.ok(enhanced.additional_vocab.some(v => v.content === 'PostgreSQL'))
+    const api = enhanced.additional_vocab.find(v => v.content === 'API')
+    assert.ok(api?.sounds_like?.includes('A P I'))
+    for (const content of ['SQL', 'PL/SQL', 'JSON', 'XML', 'OOP', 'JVM', 'JPA', 'MDM', 'ETL', 'IBM MQ', 'AWS', 'ECS', 'EKS', 'S3', 'CI/CD', 'CVE', 'POC', 'AI', 'ERP', 'PLM', 'BIM', 'JUnit', 'TestNG', 'JIRA']) {
+      const entry = enhanced.additional_vocab.find(v => v.content === content)
+      assert.ok(entry, `expected curated term ${content}`)
+      assert.ok(Array.isArray(entry.sounds_like) && entry.sounds_like.length > 0, `${content} needs sounds_like`)
+      assert.ok(entry.sounds_like.length <= 5, `${content} sounds_like exceeds Speechmatics guidance`)
+    }
+    for (const removed of ['Kruskal', 'Rabin-Karp', 'ZGC', 'HATEOAS', 'Kotlin']) {
+      assert.equal(enhanced.additional_vocab.some(v => v.content === removed), false, `${removed} should not be in the CV/JD vocabulary`)
+    }
     assert.throws(() => config.speechmaticsConfig('auto'), /cần chọn/)
+    process.env.SPEECHMATICS_ADDITIONAL_VOCAB = 'MyCompany|my company,MyProduct,TypeScript'
+    const custom = config.speechmaticsConfig('en').transcription_config.additional_vocab
+    const company = custom.find(v => v.content === 'MyCompany')
+    assert.deepEqual(company.sounds_like, ['my company'])
+    assert.ok(custom.some(v => v.content === 'MyProduct'))
+    assert.equal(custom.filter(v => v.content === 'TypeScript').length, 1, 'custom duplicates of built-ins are removed')
+    assert.equal(custom.some(v => /[À-ỹ]/.test(v.content)), false, 'Built-in vocabulary is English-only')
+
+    process.env.SPEECHMATICS_VOCAB_PROFILE = 'core'
+    const core = config.speechmaticsConfig('en').transcription_config.additional_vocab
+    assert.ok(core.length < custom.length)
+    assert.ok(core.some(v => v.content === 'Spring Boot'))
+    assert.ok(core.some(v => v.content === 'Kafka'))
+    assert.ok(core.some(v => v.content === 'PostgreSQL'))
+    assert.equal(core.some(v => v.content === 'Selenium'), false)
     process.env.SPEECHMATICS_MODEL = 'melia-1'
     for (const language of ['auto', 'vi', 'en']) {
       const c = config.speechmaticsConfig(language)
@@ -80,7 +113,12 @@ test('Melia config is bilingual and excludes Enhanced-only parameters', () => {
     assert.equal(config.speechmaticsConfig('en').transcription_config.language, 'en')
     process.env.SPEECHMATICS_MODEL = 'unknown'
     assert.throws(() => config.speechmaticsConfig('auto'), /SPEECHMATICS_MODEL/)
-  } finally { if (saved === undefined) delete process.env.SPEECHMATICS_MODEL; else process.env.SPEECHMATICS_MODEL = saved }
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
 })
 
 test('missing key fails clearly and arbitrary endpoint regions are rejected', () => {

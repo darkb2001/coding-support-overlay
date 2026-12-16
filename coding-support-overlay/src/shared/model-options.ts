@@ -14,6 +14,8 @@ export function modelGroup(id: string): string {
 export function modelLabel(id: string): string {
   const names: Record<string, string> = {
     'vibe-daily': 'Vibe Daily', 'vibe-brain': 'Vibe Brain', 'vibe-vision': 'Vibe Vision',
+    'ocg/glm-5.3-flash': 'GLM 5.3 Flash', 'ocg/minimax-m3': 'MiniMax M3',
+    'ocg/claude-haiku-5-5': 'Claude Haiku 5.5',
     'gemini/gemini-3.7-flash': 'Gemini 3.7 Flash',
     'gemini/gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite'
   }

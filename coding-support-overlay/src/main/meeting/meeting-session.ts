@@ -18,6 +18,7 @@ export class MeetingSession {
   private cancellation = new AbortController()
   get closed(): boolean { return this.isClosed }
   hintInFlight = false
+  answerSaveFailed = false
   chatHistory: Array<{ question: string; reply: string }> = []
   codingHistory: Array<{ question: string; reply: string }> = []
   lastReplyKind: 'meeting' | 'coding' = 'meeting'

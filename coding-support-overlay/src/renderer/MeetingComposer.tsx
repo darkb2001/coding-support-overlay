@@ -27,7 +27,8 @@ export default function MeetingComposer({ open, captureTrigger, disabled, onClos
     mounted.current = true
     return () => { mounted.current = false; if (imageRef.current) void discardRef.current(imageRef.current.id).catch(() => {}) }
   }, [])
-  useEffect(() => { if (open) input.current?.focus() }, [open])
+  // No auto-focus on open: focusing here would pull keyboard focus from the
+  // meeting app. The user clicks the field when they want to type.
 
   const capture = useCallback(async () => {
     if (disabled || locked.current) return
@@ -35,7 +36,7 @@ export default function MeetingComposer({ open, captureTrigger, disabled, onClos
     setCapturing(true); setError(null)
     try {
       const attachment = await onCapture()
-      if (mounted.current) { setImage(attachment); input.current?.focus() }
+      if (mounted.current) { setImage(attachment) }
       else await onDiscard(attachment.id)
     } catch (error) {
       if (mounted.current) setError(error instanceof Error ? error.message : String(error))
@@ -85,11 +86,11 @@ export default function MeetingComposer({ open, captureTrigger, disabled, onClos
           <details><summary>Xem ảnh lớn</summary><img src={image.dataUrl} alt="Xem trước toàn bộ ảnh gửi AI" /></details>
         </div>
       </div>}
-      <p className="meeting-caption">{sending ? 'Đang chờ model, tối đa 180 giây cho Chat/ảnh sau bước chuẩn bị. Không tự gửi lại; audio vẫn được thu cho đến khi Kết thúc Meeting.' : 'Chụp màn hình chứa overlay, không gửi ngay. Kiểm tra dữ liệu riêng tư trước khi Gửi. Ảnh chỉ đính kèm ở lượt này; cần model hỗ trợ ảnh.'}</p>
+      <p className="meeting-caption">{sending ? 'Đang chờ câu trả lời. Meeting vẫn thu âm.' : 'Chụp màn hình chứa overlay, không gửi ngay. Kiểm tra dữ liệu riêng tư trước khi Gửi. Ảnh chỉ đính kèm ở lượt này; cần model hỗ trợ ảnh. Câu hỏi tối đa 16.000 ký tự.'}</p>
       {error && <p className="meeting-error" role="alert">{error}</p>}
     </div>
     <footer><button type="button" onClick={() => void capture()} disabled={blocked}>{capturing ? 'Đang chụp…' : image ? 'Chụp lại' : 'Đính kèm screenshot'}</button>
-      <span>{text.length}/16000 · ⌘/Ctrl+Enter</span>
+      <span>{text.length}/16.000 · ⌘/Ctrl+Enter</span>
       <button type="button" className="meeting-primary" disabled={blocked || (!text.trim() && !image)} onClick={() => void send()}>{sending ? 'Đang trả lời…' : 'Gửi câu hỏi'}</button></footer>
   </section>
 }

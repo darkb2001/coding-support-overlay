@@ -28,5 +28,6 @@
 .provider-message { padding: 12px 14px; border-radius: 8px; margin: 14px 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .provider-message.is-error { background: #fbece8; color: #8c352c; }
 .provider-message.is-ok { background: #e8f1e5; color: #316e40; }
+.provider-message.is-warning { background: #fff4d6; color: #7a5a00; }
 .provider-setup ::selection { background: #c1dabd; color: #193322; }
 @media (max-width: 540px) { .provider-content { padding: 24px 20px; } .provider-columns { grid-template-columns: 1fr; gap: 0; } .provider-top { padding: 14px 20px; } }

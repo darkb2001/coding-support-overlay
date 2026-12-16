@@ -83,17 +83,20 @@ export function createLiveActions(createController, { onFinal, onDraft, onError 
       }
       job.task = Promise.resolve(request).then(result => {
         job.durationMs = Math.round(performance.now() - job.started)
+        let failure = ''
         if (job.interruptTo) {
-          if (!job.interrupted || !result?.cancelled || job.finalEvents !== 0) throw new Error('Language switch failed to cancel streaming Answer cleanly')
-          job.cancelled = true
+          if (!job.interrupted || !result?.cancelled || job.finalEvents !== 0) failure = 'Language switch failed to cancel streaming Answer cleanly'
+          else job.cancelled = true
         } else {
           checked(result, 'Answer')
-          if (job.finalEvents !== 1 || !job.reply.trim() || !job.previewEvents) throw new Error('Answer missing streamed preview or unique final')
-          job.ok = true
+          if (job.finalEvents !== 1 || !job.reply.trim() || !job.previewEvents) {
+            failure = `Answer missing streamed preview or unique final (${JSON.stringify({ previewEvents: job.previewEvents, finalEvents: job.finalEvents, replyChars: job.reply.length, replyStart: job.reply.slice(0, 120) })})`
+          } else job.ok = true
         }
+        if (failure) throw new Error(failure)
         const { task: _task, started: _started, ...record } = job
         answers.push(record)
-        console.log(JSON.stringify({ answer: { label, language: job.language, ok: job.ok, cancelled: job.cancelled,
+        console.log(JSON.stringify({ answer: { label, language: job.language, ok: job.ok, cancelled: job.cancelled, failed: false,
           firstPreviewMs: job.firstPreviewMs, durationMs: job.durationMs, previewEvents: job.previewEvents } }))
       }).catch(error => fail(error.message)).finally(() => { if (active === job) active = null })
     },

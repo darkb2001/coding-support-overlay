@@ -3,6 +3,10 @@ export interface BridgeConfig {
   apiKey: string
   provider: Provider
   model: string
+  // Optional dedicated model for image requests. It reuses the same key,
+  // provider and base URL; an empty value means "use model".
+  visionModel: string
+  visionFallbackModel: string
   visionSupported: boolean
   apiBaseUrl: string
 }

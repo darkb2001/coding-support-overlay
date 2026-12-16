@@ -11,6 +11,11 @@
    appear only when the live catalog actually returns them. Review-specific
    models are grouped separately, not advertised as meeting recommendations.
    Catalog membership does not prove generation availability, speed or vision.
+   **Provider Setup** also has an optional **Model cho ảnh (Vision)** and a
+   fallback vision model. They reuse the same key/provider/base URL. Image
+   requests try Vision → Vision fallback → main model, and fall back only before
+   the first streamed chunk so an answer is never duplicated. Text always uses
+   the main model.
 2. In Meeting, complete **Thông tin** (JD/CV/context), then **Tuỳ chọn** (language,
    model and answer preferences). The responsive two-step setup is inspired by the
    provided Parakeet references; it does not include unsupported import/auto-answer
@@ -23,7 +28,7 @@
    model invalidates the UI verification. The main process revalidates the opaque
    ticket before starting; the bridge uses that selection for answers until you
    explicitly switch, without overwriting the global Coding model setting.
-5. Bridge 1.0.8+ is required. Verification tickets are memory-only, bound to the
+5. Bridge 1.0.14+ is required. Verification tickets are memory-only, bound to the
    configured credentials/provider URL, and expire after eight idle hours. After
    a bridge restart/key change, Test Connection and reapply the selection; if the
    session has already stopped, test before starting again.
@@ -38,7 +43,8 @@ microphone/system capture. A failed test/validation keeps the active model.
 Only a validated selection for the still-current meeting is committed. A late
 response cannot change a stopped/replaced session; overlapping changes use the
 latest request. On success, any in-flight answer is cancelled silently; click
-**Answer (⌘⇧M)** again. There is no automatic regeneration or fallback model call.
+**Answer (⌘⇧M)** again. There is no automatic regeneration or fallback model
+call for text; only the configured image chain falls back before its first chunk.
 Transcript, locally extracted memory, JD/CV and format stay intact. A completed
 answer remains visible with the model that actually generated it.
 
@@ -56,17 +62,20 @@ not a real model/provider response or an actual recording.
 
 The answer header has previous/next arrows and a page counter. Each successful
 Answer or Chat/screenshot response appends exactly one page (question, full text,
-original model). Partial previews are temporary; failed/cancelled attempts never
-become saved pages. While pending, back browses completed pages and next can
+original model). Failed attempts show the error and any partial text during the
+session. Only completed answers are written to history. While pending, back browses completed pages and next can
 return to live preview; completion increments the count without stealing an old
 page being read. Navigation resets content scroll and Copy feedback.
 
 Clear hides the display but does not delete pages; arrows restore them. Pages
 survive collapse and the transcript-History screen. All completed text pages are
-retained for this Meeting only, not silently evicted after six turns. No disk,
-localStorage, screenshot copy, audio export or cross-session restoration.
-End/new Meeting, quit/reload clear the UI history. Backend AI chat memory remains
-separately bounded: viewing a page does not send it or change generation context.
+retained for this Meeting only, not silently evicted after six turns. Since
+overlay **1.0.17**, each completed answer is also appended to the meeting JSONL
+and included in the `.md` export (question, reply, model, kind, timestamp);
+history reloads them from disk. The in-app page viewer is still cleared by
+End/new Meeting or quit/reload. No screenshot copy is stored with answers.
+Backend AI chat memory remains separately bounded: viewing a page does not send
+it or change generation context.
 
 ## Mic toggle and answer space (overlay 1.0.12)
 
@@ -91,12 +100,14 @@ context, not the default question. Raw audio is not sent to the answer model. Pa
 STT previews are excluded; confirmed snapshot is taken for that explicit click.
 Screenshot coding remains isolated from all Meeting conversation context.
 
-## Chat and coding screenshots during Meeting (Bridge 1.0.11, overlay 1.0.15)
+## Chat and coding screenshots during Meeting (Bridge 1.0.14, overlay 1.0.17)
 
-**Install Bridge 1.0.11 and reload Cursor** for images plus the UTF-8 stream fix. Upgrade from
-`cursor-extension/coding-support-bridge-1.0.11.vsix`; this does not change the key,
+**Install Bridge 1.0.14 and reload Cursor** for images plus the UTF-8 stream fix. Upgrade from
+`cursor-extension/coding-support-bridge-1.0.14.vsix`; this does not change the key,
 9Router URL or global model. Text-only Meeting still works with older compatible
 Bridges; image Send explicitly asks for the upgrade instead of silently ignoring it.
+Bridge 1.0.14 creates `~/.coding-support-bridge/token` (0600); overlay 1.0.17+
+reads it automatically. Both must be updated together.
 
 - **Chat** opens a multiline question/code field (16,000 chars); **Enter** is a
   newline, **⌘/Ctrl+Enter** sends. It works without a new Others turn.
@@ -126,19 +137,17 @@ Bridges; image Send explicitly asks for the upgrade instead of silently ignoring
 - Only the explicit image on that request is sent. For follow-ups needing the
   original image, attach again; textual previous answers may be truncated. Failed
   sends keep draft/preview. Up to six recent pairs / 18k serialized characters are
-  kept per context (Meeting versus coding) in memory, cleared at Meeting close;
-  chat/image history is not in the audio
-  transcript/Markdown export or localStorage. Unsent draft is workspace-local;
+  kept per context (Meeting versus coding) in memory, cleared at Meeting close.
+  Completed Chat and image answers are stored alongside the transcript and exported
+  in a separate Markdown section. Unsent draft is workspace-local;
   leaving for History/ending/reloading can clear it. Collapse keeps the mounted tree.
 - Requires a vision-capable model and the configured **Vision Supported** flag.
   Text preflight/catalog IDs are not proof of vision support. Disabled vision or
   rejected provider requests are explicit; no text-only or model fallback.
-- Since overlay **1.0.11**, Chat/image generation has a 180s model-phase cap;
-  regular Answer has 60s. Preparation/confirmed transcript has a separate 60s cap,
-  with the realtime flush still using its shorter transport deadline. Deadline
-  errors distinguish those stages and first-preview progress; Stop/model/language
-  cancellation is not misreported as timeout. This does not guarantee a provider
-  will finish within the new limit. No auto-retry; audio continues until Meeting ends.
+- Chat/image waits up to 180 seconds without new response text, and Answer waits
+  up to 90 seconds. Each new chunk restarts that wait. Preparation has a separate
+  60-second deadline and the realtime transcript flush has its own shorter deadline.
+  **Dừng soạn** cancels the response while audio capture continues.
 - Answer and Chat share the busy/cancel path. Model/language change or Stop cancels
   in-flight work and suppresses stale finals/history. Bridge disconnect now aborts
   its upstream request; provider accounting may still bill already generated tokens.
@@ -195,7 +204,7 @@ private-screen cloud or human coding-answer quality benchmark.
   drafts consistent. Moving from one to the other may require entering draft
   inputs once; this does not erase Cursor's provider configuration.
 - If `/ping` lacks `verified` or `meetingSessions`, install
-  `../cursor-extension/coding-support-bridge-1.0.8.vsix` using Cursor's
+  `../cursor-extension/coding-support-bridge-1.0.14.vsix` using Cursor's
   **Extensions: Install from VSIX…**, then **Developer: Reload Window**.
   Reloading just the overlay does not upgrade the Bridge.
 
@@ -218,8 +227,7 @@ This is not simultaneous Vietnamese-English recognition in Enhanced.
 
 Optional Melia stays multilingual with vi/en hints; the dropdown changes answer
 language only. Legacy Whisper/Groq applies selection to subsequent clips. An
-in-flight old-language answer is cancelled; failed/cancelled streaming previews
-are cleared. Completed answers and existing history are never translated.
+in-flight old-language answer is cancelled. Completed answers retain their language.
 
 ## Behavior
 
@@ -309,11 +317,15 @@ Enhanced may round it down or suppress a duplicate after automatic endpointing.
 End sends EndOfStream, waits for EndOfTranscript and completes socket closure.
 Quit retains its existing five-second cleanup deadline.
 
-Default **Enhanced** includes a small IT dictionary (TypeScript, React, Node.js,
-PostgreSQL, Redis, Docker, Kubernetes, GraphQL, REST API, CI/CD, AWS, GitHub).
-No CV/JD is sent to Speechmatics. Optional `SPEECHMATICS_MODEL=melia-1` uses
-`language=multi`, vi/en hints, partials and client energy VAD at ~1.4s. It receives
-no dictionary/max_delay/server silence settings. Enhanced has no Vietnamese-English
+Default **Enhanced** includes 13 standard English technical terms. Use
+`SPEECHMATICS_VOCAB_PROFILE=full` (135 terms) or `core` (86 Java/Data/DB/DevOps
+terms) to opt in to Java interview vocabulary with `sounds_like` pronunciations.
+Add account-specific terms with `SPEECHMATICS_ADDITIONAL_VOCAB` (content|sounds like). The custom
+dictionary is Enhanced-only and can add a one-time session-start delay; Melia 1
+explicitly does not support it. No CV/JD is sent to Speechmatics. Optional
+`SPEECHMATICS_MODEL=melia-1` uses `language=multi`,
+vi/en hints, partials and client energy VAD at ~1.4s. It receives no
+dictionary/max_delay/server silence settings. Enhanced has no Vietnamese-English
 bilingual pack. 9Router/LLM routing, selection and profile flow are unchanged;
 LLM reply previews now stream as decoded text, not raw JSON.
 
@@ -470,7 +482,7 @@ not create a signed distributable app.
   discussion and opening context within a text budget. Very old details from a
   long meeting may not be included in a hint. The complete accepted transcript
   is stored on disk.
-- Hint requests time out after 60 seconds. New audio after the click is not
+- Regular Answer requests time out after 90 seconds; explicit Chat/image asks get 180 seconds. New audio after the click is not
   intentionally included in that request's snapshot. STT/cloud latency means
   transcription and replies are not instantaneous.
 - If System remains silent, check the recording permission, meeting output and

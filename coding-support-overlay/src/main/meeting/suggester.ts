@@ -90,7 +90,13 @@ export function buildPrompt(recent: Utterance[], rollingSummary = '', responseFo
 // Decode only a JSON reply string, never display the transport envelope or incomplete escapes.
 export function parseReplyPreview(raw: string): string {
   const match = /"reply"\s*:\s*"/.exec(raw)
-  if (!match) return ''
+  if (!match) {
+    const trimmed = raw.trimStart()
+    if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('```')) return ''
+    // Some model responses ignore the JSON envelope; stream plain markdown
+    // instead of leaving the user without a live preview until the final event.
+    return trimmed
+  }
   const start = match.index + match[0].length
   let end = start
   for (; end < raw.length; end++) {
@@ -102,25 +108,20 @@ export function parseReplyPreview(raw: string): string {
 }
 
 export function parseResult(raw: string): ReplyHintResult {
-  let reply = ''
-  let language: string | undefined
-  const start = raw.indexOf('{')
-  const end = raw.lastIndexOf('}')
+  const text = raw.trim()
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
   if (start >= 0 && end > start) {
     try {
-      const parsed = JSON.parse(raw.slice(start, end + 1))
-      if (typeof parsed.reply !== 'string') return { reply: '' }
-      reply = parsed.reply.trim()
-      language = typeof parsed.detected_language === 'string' ? parsed.detected_language : undefined
-    } catch {
-      return { reply: '' } // Never show broken JSON as a spoken answer.
-    }
-  } else {
-    reply = raw.trim().replace(/^```[^\n]*\n|\n```$/g, '').trim()
+      const parsed = JSON.parse(text.slice(start, end + 1))
+      if (typeof parsed.reply === 'string') {
+        return { reply: parsed.reply.trim(), detectedLanguage: typeof parsed.detected_language === 'string' ? parsed.detected_language : undefined }
+      }
+    } catch { /* Braces may be part of a plain Markdown answer. */ }
   }
-  // Preserve the complete answer, including implementation details and examples.
-  // The provider's token budget still bounds generation; do not truncate by words.
-  return { reply, detectedLanguage: language }
+  if (text.startsWith('{') || /^```json(?:\s|$)/i.test(text)) return { reply: '' }
+  // Plain answers may contain braces and Markdown code blocks.
+  return { reply: text }
 }
 
 // Called only when the user clicks the hint button. Text output, no TTS.
@@ -133,7 +134,8 @@ export async function generateReplyHint(
   language: MeetingLanguage = 'auto',
   preflightToken?: string,
   onPreview?: (reply: string) => void,
-  interaction: ReplyInteraction = {}
+  interaction: ReplyInteraction = {},
+  onActivity?: () => void
 ): Promise<ReplyHintResult> {
   if (!interaction.question && !interaction.imagePath && !recent.some((u) => u.speaker === 'Others')) return { reply: '' }
   let buffer = ''
@@ -145,6 +147,10 @@ export async function generateReplyHint(
     coding ? CODING_SYSTEM_PROMPT : buildContextPrompt(userPrompt), {
     onChunk: (text) => {
       buffer += text
+      // Any upstream chunk means the provider is still making progress, even
+      // when the reply text cannot be decoded into a UI preview yet (for
+      // example JSON fields before "reply" or a split escape sequence).
+      onActivity?.()
       if (onPreview && !signal?.aborted && Date.now() - lastPreviewAt >= 80) {
         const preview = parseReplyPreview(buffer)
         if (preview) { lastPreviewAt = Date.now(); onPreview(preview) }

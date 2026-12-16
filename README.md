@@ -8,6 +8,7 @@ Floating always-on-top overlay for coding support + meeting hints. Uses your own
 |--------|------|
 | [`coding-support-overlay/`](./coding-support-overlay/) | Electron overlay app |
 | [`cursor-extension/`](./cursor-extension/) | Cursor/VS Code bridge (`coding-support-bridge`) |
+| [`spotlight-service/`](https://github.com/darkb2001/spotlight-service) | Spring Boot microservice skeleton (separate public repo) |
 
 Full setup: see [`coding-support-overlay/README.md`](./coding-support-overlay/README.md).
 

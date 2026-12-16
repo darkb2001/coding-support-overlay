@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import path from 'path'
 import fs from 'fs/promises'
-import { existsSync } from 'fs'
+import { constants, existsSync } from 'fs'
 import type { Utterance } from './suggester'
 
 export interface MeetingMeta {
@@ -11,35 +11,78 @@ export interface MeetingMeta {
   jsonlPath: string
 }
 
+export interface MeetingAnswer {
+  question?: string
+  reply: string
+  model?: string
+  kind: 'meeting' | 'coding'
+  ts: number
+}
+
+let meetingStorageQueue: Promise<unknown> = Promise.resolve()
+
+function withMeetingStorageLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = meetingStorageQueue.then(task, task)
+  meetingStorageQueue = run.then(() => undefined, () => undefined)
+  return run
+}
+
 function meetingsDir(): string {
   return path.join(app.getPath('userData'), 'meetings')
+}
+
+function safeMeetingPath(meta: MeetingMeta): string {
+  const dir = path.resolve(meetingsDir())
+  const file = path.resolve(meta.jsonlPath)
+  if (path.dirname(file) !== dir || !/^[a-z0-9]+\.jsonl$/i.test(path.basename(file))) {
+    throw new Error('Invalid meeting path')
+  }
+  return file
 }
 
 async function ensureDir(): Promise<void> {
   const dir = meetingsDir()
   if (!existsSync(dir)) {
-    await fs.mkdir(dir, { recursive: true })
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 })
   }
+  try { await fs.chmod(dir, 0o700) } catch { /* best effort */ }
 }
 
 export async function createMeeting(): Promise<MeetingMeta> {
-  await ensureDir()
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-  const jsonlPath = path.join(meetingsDir(), `${id}.jsonl`)
-  const meta: MeetingMeta = {
-    id,
-    title: `Meeting ${new Date().toLocaleString()}`,
-    createdAt: Date.now(),
-    jsonlPath
-  }
-  // Header line so the file is self-describing
-  await fs.writeFile(jsonlPath, JSON.stringify({ type: 'meta', ...meta }) + '\n', 'utf-8')
-  return meta
+  return withMeetingStorageLock(async () => {
+    await ensureDir()
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+    const jsonlPath = path.join(meetingsDir(), `${id}.jsonl`)
+    const meta: MeetingMeta = {
+      id,
+      title: `Meeting ${new Date().toLocaleString()}`,
+      createdAt: Date.now(),
+      jsonlPath
+    }
+    await fs.writeFile(jsonlPath, JSON.stringify({ type: 'meta', ...meta }) + '\n', { encoding: 'utf-8', mode: 0o600, flag: 'wx' })
+    return meta
+  })
 }
 
-export async function appendUtterance(meta: MeetingMeta, u: Utterance): Promise<void> {
-  const line = JSON.stringify({ type: 'utterance', ...u }) + '\n'
-  await fs.appendFile(meta.jsonlPath, line, 'utf-8')
+function appendRecord(meta: MeetingMeta, record: object): Promise<void> {
+  return withMeetingStorageLock(async () => {
+    // Open an existing log atomically so late writes cannot recreate a deleted meeting.
+    const file = await fs.open(safeMeetingPath(meta), constants.O_WRONLY | constants.O_APPEND)
+    try {
+      await file.writeFile(JSON.stringify(record) + '\n', 'utf-8')
+    } finally {
+      await file.close()
+    }
+  })
+}
+
+export function appendUtterance(meta: MeetingMeta, u: Utterance): Promise<void> {
+  return appendRecord(meta, { type: 'utterance', ...u })
+}
+
+// AI answers are part of the interview record, not just renderer state.
+export function appendAnswer(meta: MeetingMeta, answer: MeetingAnswer): Promise<void> {
+  return appendRecord(meta, { type: 'answer', ...answer })
 }
 
 /**
@@ -47,20 +90,26 @@ export async function appendUtterance(meta: MeetingMeta, u: Utterance): Promise<
  * Returns the path to the generated .md file.
  */
 export async function exportMarkdown(meta: MeetingMeta): Promise<string> {
-  let raw = ''
-  try {
-    raw = await fs.readFile(meta.jsonlPath, 'utf-8')
-  } catch {
-    raw = ''
-  }
+  return await withMeetingStorageLock(async () => {
+  const jsonlPath = safeMeetingPath(meta)
+  const raw = await fs.readFile(jsonlPath, 'utf-8')
 
   const lines = raw.split('\n').filter(Boolean)
   const utterances: Utterance[] = []
+  const answers: MeetingAnswer[] = []
   for (const line of lines) {
     try {
       const obj = JSON.parse(line)
       if (obj.type === 'utterance') {
         utterances.push({ speaker: obj.speaker, text: obj.text, ts: obj.ts })
+      } else if (obj.type === 'answer' && typeof obj.reply === 'string') {
+        answers.push({
+          question: typeof obj.question === 'string' ? obj.question : undefined,
+          reply: obj.reply,
+          model: typeof obj.model === 'string' ? obj.model : undefined,
+          kind: obj.kind === 'coding' ? 'coding' : 'meeting',
+          ts: typeof obj.ts === 'number' ? obj.ts : 0
+        })
       }
     } catch {
       // skip malformed line
@@ -75,14 +124,26 @@ export async function exportMarkdown(meta: MeetingMeta): Promise<string> {
     })
     .join('\n')
 
+  const answerBody = answers
+    .sort((a, b) => a.ts - b.ts)
+    .map((answer, index) => {
+      const time = answer.ts ? new Date(answer.ts).toLocaleTimeString() : ''
+      const meta = [time, answer.kind === 'coding' ? 'Coding / ảnh' : 'Answer', answer.model].filter(Boolean).join(' · ')
+      const question = answer.question ? `**Q:** ${answer.question}\n\n` : ''
+      return `### ${index + 1}. ${meta}\n\n${question}${answer.reply}`
+    })
+    .join('\n\n---\n\n')
+
   const md =
     `# ${meta.title}\n\n` +
     `Created: ${new Date(meta.createdAt).toLocaleString()}\n\n` +
-    `## Transcript\n\n${body || '_(empty)_'}\n`
+    `## Transcript\n\n${body || '_(empty)_'}\n\n` +
+    `## AI answers / Câu trả lời\n\n${answerBody || '_(empty)_'}\n`
 
-  const mdPath = meta.jsonlPath.replace(/\.jsonl$/, '.md')
-  await fs.writeFile(mdPath, md, 'utf-8')
+  const mdPath = jsonlPath.replace(/\.jsonl$/, '.md')
+  await fs.writeFile(mdPath, md, { encoding: 'utf-8', mode: 0o600 })
   return mdPath
+  })
 }
 
 export interface MeetingSummary {
@@ -90,6 +151,7 @@ export interface MeetingSummary {
   title: string
   createdAt: number
   utterances: number
+  answers: number
   hasMarkdown: boolean
 }
 
@@ -106,21 +168,25 @@ export async function listMeetings(): Promise<MeetingSummary[]> {
       const lines = raw.split('\n').filter(Boolean)
       let meta: Partial<MeetingMeta> = {}
       let utterances = 0
+      let answers = 0
       for (const line of lines) {
         try {
           const obj = JSON.parse(line)
           if (obj.type === 'meta') meta = obj
           else if (obj.type === 'utterance') utterances++
+          else if (obj.type === 'answer') answers++
         } catch {
           // skip malformed line
         }
       }
-      const createdAt = meta.createdAt ?? 0
+      const id = name.replace(/\.jsonl$/, '')
+      const createdAt = typeof meta.createdAt === 'number' && Number.isFinite(meta.createdAt) ? meta.createdAt : 0
       meetings.push({
-        id: meta.id ?? name.replace(/\.jsonl$/, ''),
-        title: meta.title ?? name.replace(/\.jsonl$/, ''),
+        id,
+        title: typeof meta.title === 'string' ? meta.title : id,
         createdAt,
         utterances,
+        answers,
         hasMarkdown: existsSync(jsonlPath.replace(/\.jsonl$/, '.md'))
       })
     } catch {
@@ -130,8 +196,8 @@ export async function listMeetings(): Promise<MeetingSummary[]> {
   return meetings.sort((a, b) => b.createdAt - a.createdAt)
 }
 
-// Read one stored meeting back as an ordered transcript.
-export async function readMeeting(id: string): Promise<{ meta: MeetingMeta; utterances: Utterance[] } | null> {
+// Read one stored meeting back as an ordered transcript plus saved AI answers.
+export async function readMeeting(id: string): Promise<{ meta: MeetingMeta; utterances: Utterance[]; answers: MeetingAnswer[] } | null> {
   if (!/^[a-z0-9]+$/i.test(id)) return null
   const jsonlPath = path.join(meetingsDir(), `${id}.jsonl`)
   let raw = ''
@@ -142,27 +208,64 @@ export async function readMeeting(id: string): Promise<{ meta: MeetingMeta; utte
   }
   let meta: MeetingMeta | null = null
   const utterances: Utterance[] = []
+  const answers: MeetingAnswer[] = []
   for (const line of raw.split('\n').filter(Boolean)) {
     try {
       const obj = JSON.parse(line)
       if (obj.type === 'meta') meta = obj
       else if (obj.type === 'utterance') utterances.push({ speaker: obj.speaker, text: obj.text, ts: obj.ts })
+      else if (obj.type === 'answer' && typeof obj.reply === 'string') {
+        answers.push({
+          question: typeof obj.question === 'string' ? obj.question : undefined,
+          reply: obj.reply,
+          model: typeof obj.model === 'string' ? obj.model : undefined,
+          kind: obj.kind === 'coding' ? 'coding' : 'meeting',
+          ts: typeof obj.ts === 'number' ? obj.ts : 0
+        })
+      }
     } catch {
       // skip malformed line
     }
   }
   if (!meta) return null
+  const trustedMeta: MeetingMeta = {
+    id,
+    title: typeof meta.title === 'string' ? meta.title : id,
+    createdAt: typeof meta.createdAt === 'number' && Number.isFinite(meta.createdAt) ? meta.createdAt : 0,
+    jsonlPath
+  }
   utterances.sort((a, b) => a.ts - b.ts)
-  return { meta, utterances }
+  answers.sort((a, b) => a.ts - b.ts)
+  return { meta: trustedMeta, utterances, answers }
 }
 
 export async function deleteMeeting(id: string): Promise<boolean> {
   if (!/^[a-z0-9]+$/i.test(id)) return false
-  try {
-    await fs.rm(path.join(meetingsDir(), `${id}.jsonl`), { force: true })
-    await fs.rm(path.join(meetingsDir(), `${id}.md`), { force: true })
-    return true
-  } catch {
-    return false
-  }
+  return await withMeetingStorageLock(async () => {
+    try {
+      await fs.rm(path.join(meetingsDir(), `${id}.jsonl`), { force: true })
+      await fs.rm(path.join(meetingsDir(), `${id}.md`), { force: true })
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+
+export async function clearAllMeetings(): Promise<boolean> {
+  return await withMeetingStorageLock(async () => {
+    try {
+      const dir = meetingsDir()
+      const entries = await fs.readdir(dir)
+      let ok = true
+      for (const name of entries) {
+        if (!name.endsWith('.jsonl') && !name.endsWith('.md')) continue
+        try { await fs.rm(path.join(dir, name), { force: true }) }
+        catch { ok = false }
+      }
+      return ok
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+    }
+  })
 }

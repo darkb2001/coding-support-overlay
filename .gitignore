@@ -10,6 +10,7 @@ node_modules/
 out/
 dist/
 build/
+target/
 coverage/
 *.tsbuildinfo
 *.node
@@ -39,6 +40,9 @@ userData/
 
 # Independent toolkit checkout, not part of this app's repository.
 /claudekit-engineer/
+
+# Separate GitHub repo: https://github.com/darkb2001/spotlight-service
+/spotlight-service/
 
 # Local Cursor agent toolkit / internal planning (not the public product).
 .cursor/

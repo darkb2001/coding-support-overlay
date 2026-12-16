@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
 
 interface MeetingSummary {
   id: string
   title: string
   createdAt: number
   utterances: number
+  answers?: number
   hasMarkdown: boolean
 }
 
@@ -14,16 +16,34 @@ interface Utterance {
   ts: number
 }
 
-export default function MeetingHistory({ onClose }: { onClose: () => void }) {
+interface MeetingAnswer {
+  question?: string
+  reply: string
+  model?: string
+  kind: string
+  ts: number
+}
+
+// Memoized: the parent re-renders on every live audio-level tick while recording.
+export default memo(MeetingHistory)
+
+function MeetingHistory({ onClose, currentMeetingId }: { onClose: () => void; currentMeetingId?: string }) {
   const [items, setItems] = useState<MeetingSummary[]>([])
-  const [open, setOpen] = useState<{ id: string; utterances: Utterance[] } | null>(null)
+  const [open, setOpen] = useState<{ id: string; utterances: Utterance[]; answers: MeetingAnswer[] } | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     setLoading(true)
-    const list = await window.api.meeting.history()
-    setItems(Array.isArray(list) ? list : [])
-    setLoading(false)
+    setError(null)
+    try {
+      const list = await window.api.meeting.history()
+      setItems(Array.isArray(list) ? list : [])
+    } catch {
+      setError('Không tải được lịch sử cuộc họp.')
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -31,60 +51,88 @@ export default function MeetingHistory({ onClose }: { onClose: () => void }) {
   }, [refresh])
 
   const openMeeting = useCallback(async (id: string) => {
-    const data = await window.api.meeting.read(id)
-    if (data) setOpen({ id, utterances: data.utterances })
+    setError(null)
+    try {
+      const data = await window.api.meeting.read(id)
+      if (data) setOpen({ id, utterances: data.utterances, answers: data.answers ?? [] })
+      else setError('Không đọc được cuộc họp đã chọn.')
+    } catch {
+      setError('Không đọc được cuộc họp đã chọn.')
+    }
   }, [])
 
   const remove = useCallback(async (id: string) => {
-    await window.api.meeting.remove(id)
-    setOpen((cur) => (cur?.id === id ? null : cur))
-    void refresh()
+    setError(null)
+    try {
+      const ok = await window.api.meeting.remove(id)
+      if (!ok) {
+        setError('Không xoá được cuộc họp. Cuộc họp đang chạy hoặc file đang bị khoá.')
+        return
+      }
+      setOpen((cur) => (cur?.id === id ? null : cur))
+      void refresh()
+    } catch {
+      setError('Không xoá được cuộc họp.')
+    }
+  }, [refresh])
+
+  const clearAll = useCallback(async () => {
+    if (!confirm('Xoá toàn bộ lịch sử cuộc họp và câu trả lời AI đã lưu?')) return
+    setError(null)
+    try {
+      const ok = await window.api.meeting.clearAll()
+      if (!ok) {
+        setError('Không xoá được lịch sử. Dừng cuộc họp đang chạy rồi thử lại.')
+        return
+      }
+      setOpen(null)
+      void refresh()
+    } catch {
+      setError('Không xoá được lịch sử cuộc họp.')
+    }
   }, [refresh])
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, WebkitAppRegion: 'no-drag' as React.CSSProperties['WebkitAppRegion'] }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', flexShrink: 0 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: '#c4b5fd' }}>
+    <div className="meeting-history">
+      <div className="meeting-history-head">
+        <span className="meeting-history-title">
           {open ? 'Chi tiết cuộc họp' : 'Lịch sử cuộc họp'}
         </span>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div className="meeting-history-actions">
           {open && (
-            <button onClick={() => setOpen(null)} style={btnStyle}>
+            <button type="button" className="meeting-history-btn" onClick={() => setOpen(null)}>
               ← Danh sách
             </button>
           )}
-          <button onClick={onClose} style={btnStyle}>
+          {!open && items.length > 0 && !currentMeetingId && (
+            <button type="button" className="meeting-history-btn is-danger" onClick={() => void clearAll()}>
+              Xoá tất cả
+            </button>
+          )}
+          <button type="button" className="meeting-history-btn" onClick={onClose}>
             Đóng
           </button>
         </div>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 12px 12px' }}>
+      <div className="meeting-history-note">
+        Câu trả lời AI được lưu cục bộ trong file cuộc họp. Dùng “Xoá tất cả” để xoá.
+      </div>
+      {error && <div className="meeting-history-note" role="alert" style={{ color: '#fca5a5' }}>{error}</div>}
+
+      <div className="meeting-history-body">
         {open ? (
           <>
-            <button onClick={() => window.api.meeting.openExport(open.id)} style={{ ...btnStyle, marginBottom: 8 }}>
+            <button type="button" className="meeting-history-btn meeting-history-export" onClick={() => window.api.meeting.openExport(open.id)}>
               Mở file .md
             </button>
             {open.utterances.length === 0 && <Empty text="Cuộc họp chưa có nội dung." />}
             {open.utterances.map((u, i) => {
               const mine = u.speaker === 'Me'
               return (
-                <div key={`${u.ts}-${i}`} style={{ display: 'flex', justifyContent: mine ? 'flex-end' : 'flex-start', marginBottom: 5 }}>
-                  <div
-                    style={{
-                      maxWidth: '82%',
-                      padding: '5px 9px',
-                      background: mine ? 'rgba(96,165,250,0.18)' : 'rgba(36,36,48,0.7)',
-                      border: `1px solid ${mine ? 'rgba(96,165,250,0.35)' : 'rgba(255,255,255,0.07)'}`,
-                      borderRadius: 10,
-                      fontSize: 11.5,
-                      color: 'var(--text-primary)',
-                      lineHeight: 1.5,
-                      userSelect: 'text',
-                      wordBreak: 'break-word'
-                    }}
-                  >
-                    <div style={{ fontSize: 9, opacity: 0.7, marginBottom: 2 }}>
+                <div key={`${u.ts}-${i}`} className={`meeting-history-bubble-row${mine ? ' is-mine' : ''}`}>
+                  <div className={`meeting-history-bubble${mine ? ' is-mine' : ''}`}>
+                    <div className="meeting-history-bubble-meta">
                       {mine ? 'Tôi' : 'Đối phương'} · {new Date(u.ts).toLocaleTimeString()}
                     </div>
                     {u.text}
@@ -92,47 +140,60 @@ export default function MeetingHistory({ onClose }: { onClose: () => void }) {
                 </div>
               )
             })}
+            <details className="meeting-history-details" open={open.answers.length > 0}>
+              <summary>
+                Câu trả lời AI đã lưu ({open.answers.length})
+              </summary>
+              {open.answers.length === 0 && <Empty text="Chưa có câu trả lời AI nào được lưu." />}
+              {open.answers.map((answer, index) => (
+                <div key={`${answer.ts}-${index}`} className="meeting-history-answer">
+                  <div className="meeting-history-answer-meta">
+                    {answer.kind === 'coding' ? 'Coding / ảnh' : 'Answer'} · {answer.model ?? 'model?'} · {new Date(answer.ts).toLocaleTimeString()}
+                  </div>
+                  {answer.question && <p className="meeting-history-question">Q: {answer.question}</p>}
+                  <div className="md-content meeting-history-md">
+                    <ReactMarkdown components={{ a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}>
+                      {answer.reply}
+                    </ReactMarkdown>
+                  </div>
+                </div>
+              ))}
+            </details>
           </>
         ) : loading ? (
           <Empty text="Đang tải..." />
         ) : items.length === 0 ? (
           <Empty text="Chưa có cuộc họp nào được lưu." />
         ) : (
-          items.map((m) => (
-            <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 9px', marginBottom: 5, borderRadius: 8, background: 'rgba(36,36,48,0.55)', border: '1px solid rgba(255,255,255,0.06)' }}>
-              <button onClick={() => openMeeting(m.id)} style={{ flex: 1, textAlign: 'left', background: 'none', border: 0, cursor: 'pointer', color: 'var(--text-primary)' }}>
-                <div style={{ fontSize: 12, fontWeight: 600 }}>{m.title}</div>
-                <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {m.utterances} lượt {m.hasMarkdown ? '· có bản .md' : ''}
-                </div>
-              </button>
-              <button
-                onClick={() => remove(m.id)}
-                title="Xóa cuộc họp"
-                style={{ ...btnStyle, color: '#fca5a5', borderColor: 'rgba(248,113,113,0.35)' }}
-              >
-                Xóa
-              </button>
-            </div>
-          ))
+          items.map((m) => {
+            const isCurrent = m.id === currentMeetingId
+            return (
+              <div key={m.id} className="meeting-history-item">
+                <button type="button" className="meeting-history-open" onClick={() => void openMeeting(m.id)}>
+                  <span className="meeting-history-item-title">{m.title}</span>
+                  <span className="meeting-history-item-meta">
+                    {m.utterances} lượt · {m.answers ?? 0} câu trả lời {m.hasMarkdown ? '· có bản .md' : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="meeting-history-btn is-icon is-danger"
+                  onClick={() => void remove(m.id)}
+                  disabled={isCurrent}
+                  title={isCurrent ? 'Cuộc họp đang chạy không thể xoá' : 'Xóa cuộc họp'}
+                  aria-label={isCurrent ? 'Cuộc họp đang chạy không thể xoá' : 'Xóa cuộc họp'}
+                >
+                  ×
+                </button>
+              </div>
+            )
+          })
         )}
       </div>
     </div>
   )
 }
 
-const btnStyle: React.CSSProperties = {
-  padding: '3px 8px',
-  fontSize: 10.5,
-  borderRadius: 6,
-  border: '1px solid rgba(167,139,250,0.35)',
-  background: 'rgba(167,139,250,0.1)',
-  color: '#c4b5fd',
-  cursor: 'pointer'
-}
-
 function Empty({ text }: { text: string }) {
-  return (
-    <div style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-muted)', fontSize: 11.5 }}>{text}</div>
-  )
+  return <div className="meeting-history-empty">{text}</div>
 }

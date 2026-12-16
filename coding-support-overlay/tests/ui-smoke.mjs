@@ -56,13 +56,22 @@ if(appMode){
  })
  window.api.bridge.status=async()=>({ok:true,hasKey:true,verified:true})
  Object.assign(window.api.meeting,{
-  start:async()=>{f.starts++;return {ok:true,backend:'speechmatics',meetingId:'interview-fixture'}},
+  start:async()=>{f.starts++;return {ok:true,backend:'speechmatics',meetingId:f.starts===1?'interview-fixture':'interview-fixture-'+f.starts}},
   stop:async id=>{f.stops++;f.stoppedId=id;return {ok:true}},
   setModel:async(id,selection)=>{f.modelCalls.push({id,selection});return f.failModel?{ok:false,error:'Fixture model rejected'}:{ok:true,selection}},
   setLanguage:async(language,meetingId)=>{f.languages.push(language);f.languageMeetingId=meetingId;if(f.delayLanguage)await new Promise(resolve=>{f.releaseLanguage=resolve});return f.failLanguage?{ok:false,error:'Fixture language rejected'}:{ok:true,language}},
   capture:async()=>{f.captures++;return {ok:true,attachment:{id:'11111111-1111-4111-8111-111111111111',display:'Synthetic code screen',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg=='}}},
   discardImage:async(id,imageId)=>{f.discards.push({id,imageId});return {ok:true}},
-  requestHint:async input=>{f.status('suggesting');if(input.question!==undefined||input.imageId){f.questions.push(input);if(f.failQuestion)return {ok:false,error:'Fixture question rejected'};if(f.delayQuestion){f.reply({reply:'Question preview',partial:true});await new Promise(resolve=>{f.releaseQuestion=resolve})}}f.reply({reply:f.answerText||'Lifecycle answer',model:f.answerModel||'vibe-daily',question:input.question||'Lifecycle question'});f.status('idle');return {ok:true}},
+  requestHint:async input=>{
+    (f.hints??=[]).push(input);f.status('suggesting');
+    if(f.holdOldMeetingHint){f.holdOldMeetingHint=false;return new Promise(resolve=>{f.releaseOldMeetingHint=resolve})}
+    if(input.question!==undefined||input.imageId){
+      f.questions.push(input);if(f.failQuestion)return {ok:false,error:'Fixture question rejected'};
+      if(f.delayQuestion){f.reply({reply:'Question preview',partial:true});await new Promise(resolve=>{f.releaseQuestion=resolve})}
+    }else if(f.delayAnswer){f.reply({reply:'Streaming preview',partial:true});await new Promise(resolve=>{f.releaseAnswer=resolve})}
+    f.reply({reply:f.answerText||'Lifecycle answer',model:f.answerModel||'vibe-daily',question:input.question||'Lifecycle question'});
+    f.status('idle');return {ok:true};
+  },
   history:async()=>[],onTranscript:listen('transcript'),onReplyHint:listen('reply'),onStatus:listen('status'),onError:listen('error'),onAudioLevel:listen('level'),onDraft:listen('draft'),onHintShortcut:listen('hintShortcut')
  })
 }
@@ -239,24 +248,37 @@ try{
  await ev("for(let i=0;i<2000;i++)window.fixture.transcript({speaker:i%2?'Me':'Others',text:'Soak UI turn '+i,ts:10000+i})");await frames()
  if(await ev("!document.querySelector('.meeting-transcript')")){await click('Hội thoại');await frames()}
  assert.equal(await ev("document.querySelectorAll('.meeting-transcript > p').length"),300)
- await ev("window.fixture.status('suggesting');window.fixture.reply({reply:'Streaming preview',model:'cx/gpt-5.5',partial:true})");await frames()
+ await ev('window.fixture.delayAnswer=true');await click('Answer');await wait('window.fixture.releaseAnswer')
  assert.ok(await ev("document.querySelector('.meeting-answer-content').textContent.includes('Streaming preview')"))
- assert.equal(await ev("document.querySelector('.meeting-toolbar .meeting-primary').disabled"),false)
-  assert.ok(await ev("document.querySelector('.meeting-toolbar .meeting-primary').textContent.includes('Dừng')"))
- await ev("window.fixture.reply({reply:'Streaming complete',model:'cx/gpt-5.5'})");await frames()
+ assert.equal(await ev("document.querySelector('.meeting-toolbar .meeting-primary').disabled"),true)
+ assert.ok(await ev("document.querySelector('.meeting-actions').textContent.includes('Dừng soạn')"))
+ await ev("window.fixture.delayAnswer=false;window.fixture.releaseAnswer()");await frames()
  assert.equal(await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Answer')).disabled"),false)
  await checkMeetingComposer({ ev, click, change, frames, wait, send, shot })
  await checkMeetingAnswerPages({ ev, click, change, frames, wait, send, shot })
+ await ev('window.fixture.holdOldMeetingHint=true');await click('Answer');await wait('window.fixture.releaseOldMeetingHint')
  await click('Kết thúc');await wait("document.querySelector('.meeting-details')")
  assert.equal(await ev('window.fixture.stops'),1)
  assert.equal(await ev('window.fixture.stoppedId'),'interview-fixture')
  assert.equal(await ev('window.fixture.recorderStops'),1)
  assert.equal(await ev('window.fixture.starts'),1)
- // A native stop while collapsed may change session state but must not enlarge the bar.
  await click('Tiếp theo');await wait("document.querySelector('#meeting-model option')")
  await click('Kiểm tra kết nối');await frames();await click('Bắt đầu phiên');await wait("document.querySelector('.meeting-toolbar')")
  assert.equal(await ev("document.querySelector('.meeting-mic-toggle').getAttribute('aria-pressed')"),'false','New Meeting starts with mic enabled')
  assert.equal(await ev("document.querySelector('.meeting-answer-pages span').textContent"),'0 / 0','New Meeting resets answer pages')
+ await ev("window.fixture.delayAnswer=true;window.fixture.answerText='NEW MEETING ANSWER';delete window.fixture.releaseAnswer")
+ await click('Answer');await wait('window.fixture.releaseAnswer')
+ assert.equal(await ev('window.fixture.hints.at(-1).meetingId'),'interview-fixture-2')
+ const hintCount = await ev('window.fixture.hints.length')
+ await ev("window.fixture.releaseOldMeetingHint({ok:false,error:'LATE OLD MEETING ERROR'})");await frames()
+ assert.equal(await ev("document.querySelector('.meeting-answer').getAttribute('aria-busy')"),'true')
+ assert.ok(await ev("!document.body.textContent.includes('LATE OLD MEETING ERROR')"))
+ await ev('window.fixture.hintShortcut();window.fixture.hintShortcut()');await frames()
+ assert.equal(await ev('window.fixture.hints.length'),hintCount,'Late completion cannot unlock a newer Answer for duplicate shortcuts')
+ await ev('window.fixture.delayAnswer=false;window.fixture.releaseAnswer()')
+ await wait("document.querySelector('.meeting-answer-content')?.textContent.includes('NEW MEETING ANSWER')")
+ assert.equal(await ev("document.querySelector('.meeting-answer-pages span').textContent"),'1 / 1')
+ // A native stop while collapsed may change session state but must not enlarge the bar.
  await click('Thu gọn');await wait("document.querySelector('button[title=\"Expand\"]')")
  const layoutsBeforeStop=await ev('window.fixture.layouts.length')
  await ev("window.fixture.status('stopped')");await frames()

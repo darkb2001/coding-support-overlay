@@ -5,7 +5,7 @@ const data = source => `data:text/javascript,${encodeURIComponent(source)}`
 const provider = data('export const checkBridge=async()=>globalThis.__replyTest.bridge')
 const ai = data('export const generateReplyHint=(...args)=>globalThis.__replyTest.generate(args)')
 const media = data('export const withMeetingImage=async(id,image,fn)=>fn(image?"/tmp/synthetic.png":undefined)')
-const storage = data('export const appendAnswer=async()=>{}')
+const storage = data('export const appendAnswer=(...args)=>globalThis.__replyTest.save(...args)')
 const { createMeetingReplyHandler, MEETING_REPLY_TIMEOUTS } = await import(moduleUrl('../../src/main/meeting/meeting-reply.ts', [
   ["'../cursor-agent'", JSON.stringify(provider)], ["'./suggester'", JSON.stringify(ai)], ["'./meeting-media'", JSON.stringify(media)],
   ["'./storage'", JSON.stringify(storage)],
@@ -27,7 +27,7 @@ function fixture(turns = [], timeouts) {
     } }
   const runtime = { current: state, realtime: { switching: false, flush: async () => {} }, audio: { flush() {} },
     send: (...args) => events.push(args) }
-  globalThis.__replyTest = { bridge: { ok: true, meetingImages: true, visionSupported: true }, generate: async args => {
+  globalThis.__replyTest = { save: async () => {}, bridge: { ok: true, meetingImages: true, visionSupported: true }, generate: async args => {
     calls.push(args); args[7]('Preview'); return { reply: 'Final answer' }
   } }
   return { handler: createMeetingReplyHandler(runtime, timeouts), state, runtime, calls, events, remembered,
@@ -132,11 +132,12 @@ test('Chat/image generation has its own 180s budget after preparation, regular A
   assert.equal(result.timeoutMs, 20, 'Regular Answer uses its separate, shorter budget')
 })
 
-test('streaming previews extend the Answer deadline so a long active answer is not cut at 90s total', async () => {
+test('active streaming extends the Answer deadline so a long reply is not cut at 90s total', async () => {
   const f = fixture([{ speaker: 'Others', text: 'Long answer?', ts: 1 }], { preparing: 200, answer: 30, manual: 200 })
   globalThis.__replyTest.generate = async args => {
     for (let i = 0; i < 6; i++) {
       await new Promise(resolve => setTimeout(resolve, 15))
+      args[9]()
       args[7](`Partial ${i}`)
     }
     return { reply: 'Completed after streaming longer than the timeout window' }
@@ -177,11 +178,12 @@ test('timeout reports incomplete answer when raw chunks arrived without preview'
   assert.doesNotMatch(result.error, /chưa trả về nội dung/)
 })
 
-test('streaming previews keep the longer manual Chat/image generation budget', async () => {
+test('streaming activity keeps the longer manual Chat/image generation budget', async () => {
   const f = fixture([], { preparing: 200, answer: 20, manual: 90 })
   globalThis.__replyTest.generate = async args => {
     for (let i = 0; i < 6; i++) {
       await new Promise(resolve => setTimeout(resolve, 20))
+      args[9]()
       args[7](`Partial ${i}`)
     }
     return { reply: 'Long Chat answer completed' }
@@ -190,6 +192,29 @@ test('streaming previews keep the longer manual Chat/image generation budget', a
   assert.equal(result.ok, true)
   const replies = f.events.filter(([name]) => name === 'meeting:reply-hint').map(([, payload]) => payload)
   assert.equal(replies.at(-1).reply, 'Long Chat answer completed')
+})
+
+test('a stalled answer save does not keep Answer or Chat busy after final', async () => {
+  const f = fixture([{ speaker: 'Others', text: 'New question?', ts: 1 }])
+  let releaseSave
+  const write = new Promise(resolve => { releaseSave = resolve })
+  const saved = []
+  globalThis.__replyTest.save = async (_meta, answer) => { saved.push(answer.question); await write }
+  try {
+    assert.equal((await f.handler.request(f.input)).ok, true)
+    assert.equal(f.state.hintInFlight, false)
+    assert.equal((await f.handler.request({ ...f.input, question: 'Typed follow-up' })).ok, true)
+    assert.deepEqual(saved, ['New question?', 'Typed follow-up'])
+  } finally { releaseSave() }
+})
+
+test('an answer save failure reports a storage error without losing the displayed final', async () => {
+  const f = fixture([{ speaker: 'Others', text: 'Question?', ts: 1 }])
+  globalThis.__replyTest.save = async () => { throw Error('disk unavailable') }
+  assert.equal((await f.handler.request(f.input)).ok, true)
+  assert.equal(f.state.answerSaveFailed, true)
+  assert.equal(f.events.find(([name, value]) => name === 'meeting:reply-hint' && !value.partial)[1].reply, 'Final answer')
+  assert.ok(f.events.some(([name, value]) => name === 'meeting:error' && value.includes('chưa lưu được')))
 })
 
 test('model timeout reports stage and preview progress, aborts once and never retries or saves incomplete history', async () => {

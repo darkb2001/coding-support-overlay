@@ -108,25 +108,20 @@ export function parseReplyPreview(raw: string): string {
 }
 
 export function parseResult(raw: string): ReplyHintResult {
-  let reply = ''
-  let language: string | undefined
-  const start = raw.indexOf('{')
-  const end = raw.lastIndexOf('}')
+  const text = raw.trim()
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
   if (start >= 0 && end > start) {
     try {
-      const parsed = JSON.parse(raw.slice(start, end + 1))
-      if (typeof parsed.reply !== 'string') return { reply: '' }
-      reply = parsed.reply.trim()
-      language = typeof parsed.detected_language === 'string' ? parsed.detected_language : undefined
-    } catch {
-      return { reply: '' } // Never show broken JSON as a spoken answer.
-    }
-  } else {
-    reply = raw.trim().replace(/^```[^\n]*\n|\n```$/g, '').trim()
+      const parsed = JSON.parse(text.slice(start, end + 1))
+      if (typeof parsed.reply === 'string') {
+        return { reply: parsed.reply.trim(), detectedLanguage: typeof parsed.detected_language === 'string' ? parsed.detected_language : undefined }
+      }
+    } catch { /* Braces may be part of a plain Markdown answer. */ }
   }
-  // Preserve the complete answer, including implementation details and examples.
-  // The provider's token budget still bounds generation; do not truncate by words.
-  return { reply, detectedLanguage: language }
+  if (text.startsWith('{') || /^```json(?:\s|$)/i.test(text)) return { reply: '' }
+  // Plain answers may contain braces and Markdown code blocks.
+  return { reply: text }
 }
 
 // Called only when the user clicks the hint button. Text output, no TTS.

@@ -204,17 +204,13 @@ Switching can take several seconds, especially under the two-session quota; it i
 not an instantaneous bilingual model. Auto is not offered; saved Auto becomes Vietnamese.
 
 Microphone capture uses **AudioWorklet / 50ms PCM frames**, not ScriptProcessor.
-Enhanced uses `max_delay=1.5`, server silence endpointing at 1.4s and a curated
-**English** vocabulary tailored to your CV + Java Software Engineer / Solution
-Engineer JDs (Java/Spring, data management/integration, Kafka/IBM MQ/Oracle,
-AWS/Docker/Kubernetes/CI-CD, solution delivery, AI agentic engineering).
-Abbreviations carry `sounds_like` spoken forms (e.g. API → `A P I`, SQL → `S Q L`
-/ `sequel`). It is intentionally English-only: the audio is Vietnamese with
-English technical words. Add your own terms with
+Enhanced uses `max_delay=1.5`, server silence endpointing at 1.4s and a standard
+dictionary of 13 English technical terms. The optional Java interview profiles
+include spoken forms for abbreviations such as SQL. Add your own terms with
 `SPEECHMATICS_ADDITIONAL_VOCAB=MyCompany|my company,MyProduct`. The custom
 dictionary is Enhanced-only; Speechmatics Melia 1 does not support it. Use
-`SPEECHMATICS_VOCAB_PROFILE=full` (default, 135 terms) or `core` (86
-Java/Data/DB/DevOps terms) if first-session initialization feels slow. The
+`SPEECHMATICS_VOCAB_PROFILE=full` (135 terms) or `core` (86
+Java/Data/DB/DevOps terms) to opt in to a larger dictionary. The
 provider caches identical dictionaries. Word-level finals are assembled into turns
 before persistence/AI; partials remain replaceable previews. Long monologues split
 at ~30s or ~1600 characters. Answer waits for confirmed coverage and streams
@@ -407,8 +403,8 @@ so an older overlay can be rejected with an explicit upgrade message. Bridge
   directory itself ever moves, update `validateCodingImage` in the same release.
 - **Settings → Xoá lịch sử chat & ảnh chụp tạm** deletes chat sessions and cached
   screenshots. Meetings add **Xoá tất cả** in History.
-- Meeting Answer gets a **Dừng** action while generating; regular Answer budget
-  is 90 seconds, Chat/image remains 180 seconds. Completed answers are saved to
+- **Dừng soạn** cancels the current response. Answer waits up to 90 seconds and
+  Chat/image up to 180 seconds without new response text. Completed answers are saved to
   the meeting log and `.md` export (plaintext under Electron userData/meetings;
   use History → Xoá tất cả to remove).
 - Provider Setup and live model picker accept a manual model ID when a gateway

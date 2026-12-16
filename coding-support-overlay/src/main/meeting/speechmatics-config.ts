@@ -147,6 +147,8 @@ function flattenVocab(groups: Record<string, VocabEntry[]>): VocabEntry[] {
 }
 
 const BUILTIN_TECH_VOCAB = flattenVocab(TECH_VOCAB_GROUPS)
+const DEFAULT_TECH_VOCAB = ['TypeScript', 'JavaScript', 'React', 'Node.js', 'PostgreSQL', 'Redis',
+  'Docker', 'Kubernetes', 'GraphQL', 'REST API', 'CI/CD', 'AWS', 'GitHub'].map(content => term(content))
 const CORE_TECH_VOCAB = flattenVocab(Object.fromEntries(
   Object.entries(TECH_VOCAB_GROUPS).filter(([name]) => CORE_GROUPS.has(name))
 ))
@@ -168,8 +170,8 @@ function extraVocabulary(): VocabEntry[] {
 function itVocabulary(): VocabEntry[] {
   // full = curated CV + JD vocabulary; core = Java/Data/DB/DevOps subset for
   // faster first-session initialization. The provider caches identical lists.
-  const profile = process.env.SPEECHMATICS_VOCAB_PROFILE?.trim() || 'full'
-  const source = profile === 'core' ? CORE_TECH_VOCAB : BUILTIN_TECH_VOCAB
+  const profile = process.env.SPEECHMATICS_VOCAB_PROFILE?.trim()
+  const source = profile === 'full' ? BUILTIN_TECH_VOCAB : profile === 'core' ? CORE_TECH_VOCAB : DEFAULT_TECH_VOCAB
   // Speechmatics recommends staying at/under 1,000 custom entries. Dedupe
   // account-specific terms against the built-in dictionary as well.
   const seen = new Set(source.map((entry) => entry.content.toLowerCase()))

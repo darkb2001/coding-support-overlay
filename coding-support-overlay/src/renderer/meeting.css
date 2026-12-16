@@ -40,6 +40,8 @@ textarea.meeting-field { display: block; resize: vertical; min-height: 74px; max
 .meeting-language { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; margin: 14px 0; }
 .meeting-language .meeting-field { width: auto; max-width: 65%; }
 .meeting-error { padding: 10px 12px; color: #ffd6d2; background: #572c2c; border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 130px; overflow-y: auto; flex-shrink: 0; }
+.meeting-session-warning { display: flex; align-items: flex-start; gap: 8px; }
+.meeting-session-warning > p { flex: 1; min-width: 0; margin: 0; }
 .meeting-wizard { --meeting-surface: #f8f9f5; --meeting-field: #fff; --meeting-text: #29312b; --meeting-muted: #626b63; --meeting-border: #d5dbd2; --meeting-green: #303e34; display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; color: var(--meeting-text); background: #fafbf8; }
 .meeting-wizard-sidebar { display: flex; flex-direction: column; padding: 32px 24px 24px; border-right: 1px solid var(--meeting-border); background: #f5f7f1; }
 .meeting-wizard h2 { font-size: 26px; font-weight: 600; line-height: 1.2; margin: 0 0 14px; letter-spacing: -.6px; }

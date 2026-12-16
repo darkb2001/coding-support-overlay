@@ -39,6 +39,14 @@ test('Bridge exposes the active Cursor editor selection and diagnostics as exact
     assert.equal(context.diagnostics[0].severity, 'error')
     assert.equal(context.diagnostics[0].line, 5)
     assert.equal((await (await fetch(`${url}/ping`)).json()).editorContext, true)
+    const line = 'x'.repeat(5000) + 'selected' + 'x'.repeat(100)
+    const start = { line: 0, character: 5000 }
+    const end = { line: 0, character: 5008 }
+    globalThis.__syntheticEditor.selection = { isEmpty: false, active: end, start, end }
+    globalThis.__syntheticEditor.document.getText = (range) => line.slice(range.start.character, range.end.character)
+    const distantSelection = await (await fetch(`${url}/context`)).json()
+    assert.equal(distantSelection.code, 'selected')
+    assert.equal(distantSelection.truncated, false)
     globalThis.__syntheticEditor = undefined
     const missing = await (await fetch(`${url}/context`)).json()
     assert.equal(missing.ok, false)
@@ -55,10 +63,26 @@ test('Bridge exposes the active Cursor editor selection and diagnostics as exact
 
 test('Coding /ask forwards bounded history as real role messages; Meeting never duplicates it', async () => {
   const requests = []
+  const contextRejections = new Map([
+    ['Near context limit', { message: 'The maximum context length was exceeded.' }],
+    ['Near Gemini limit', { message: 'The input token count (12345) exceeds the maximum number of tokens allowed (8192).' }],
+    ['Near gateway limit', { message: 'context length exceeded' }],
+    ['Context code only', { message: 'Request rejected.', code: 'context_length_exceeded' }]
+  ])
+  const outputError = 'max_tokens exceeds the maximum number of tokens allowed for output.'
   const provider = createServer(async (req, res) => {
     let raw = ''
     for await (const part of req) raw += part
-    requests.push(JSON.parse(raw))
+    const body = JSON.parse(raw)
+    requests.push(body)
+    const question = body.messages.at(-1).content
+    const failure = question === 'Invalid output budget' ? { message: outputError }
+      : body.messages.length > 2 ? contextRejections.get(question) : undefined
+    if (failure) {
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: failure }))
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Synthetic answer' } }] })}\n\ndata: [DONE]\n\n`)
   })
@@ -114,7 +138,22 @@ test('Coding /ask forwards bounded history as real role messages; Meeting never 
     assert.equal(prior[0].content, 'turn-4')
     assert.equal(prior.at(-1).role, 'user')
     assert.deepEqual(sent.messages.at(-1), { role: 'user', content: 'Current follow-up' })
-    assert.equal(sent.max_tokens, 8192, 'Coding gets a larger answer budget than Meeting')
+    assert.equal(sent.max_tokens, 4096, 'Coding preserves the model budget used on main')
+
+    const askWithHistory = (question) => fetch(`${url}/ask`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, history })
+    })
+    for (const question of contextRejections.keys()) {
+      const beforeContextRetry = requests.length
+      assert.match(await (await askWithHistory(question)).text(), /Synthetic answer/)
+      const retries = requests.slice(beforeContextRetry)
+      assert.equal(retries.length, 2)
+      assert.deepEqual(retries[0].messages.slice(1, -1), prior)
+      assert.deepEqual(retries[1].messages, [sent.messages[0], { role: 'user', content: question }])
+    }
+    const beforeOutputError = requests.length
+    assert.match(await (await askWithHistory('Invalid output budget')).text(), /__error.*max_tokens/)
+    assert.equal(requests.length, beforeOutputError + 1)
 
     const imageDir = `${temp}/screenshots`
     await mkdir(imageDir, { recursive: true })

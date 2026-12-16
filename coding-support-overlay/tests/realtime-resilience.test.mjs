@@ -74,4 +74,9 @@ test('LLM preview decodes partial JSON strings without exposing JSON or broken e
   assert.equal(parseReplyPreview('{"detected_language":"en"'), '')
   assert.equal(parseReplyPreview('```json\n{"reply":"Fenced JSON"'), 'Fenced JSON')
   assert.equal(parseResult('{"reply":"Complete","detected_language":"en"}').reply, 'Complete')
+  const markdown = 'Use a loop:\n```java\nfor (;;) { break; }\n```'
+  assert.equal(parseResult(markdown).reply, markdown)
+  assert.equal(parseResult('```json\n{"reply":"Fenced JSON"}\n```').reply, 'Fenced JSON')
+  assert.equal(parseResult('Here is the result: {"reply":"Wrapped JSON"}\nDone.').reply, 'Wrapped JSON')
+  assert.equal(parseResult('{"reply":"Incomplete').reply, '')
 })

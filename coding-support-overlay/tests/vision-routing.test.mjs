@@ -369,7 +369,6 @@ test('image requests use the vision chain, fall back before output, and never re
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'partial answer' } }] })}\n\n`)
       res.write(`data: ${JSON.stringify({ error: { message: 'stream exploded' } })}\n\n`)
-      res.end()
       return
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -401,7 +400,8 @@ test('image requests use the vision chain, fall back before output, and never re
     const ask = (value) => fetch(`${url}/ask`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(value)
+      body: JSON.stringify(value),
+      signal: AbortSignal.timeout(3000)
     })
 
     const image = await ask({ question: 'Analyze this image', imagePath })

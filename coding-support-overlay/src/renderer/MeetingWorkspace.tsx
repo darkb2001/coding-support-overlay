@@ -11,19 +11,20 @@ import type { MeetingLanguage, MeetingModelSelection } from '../shared/meeting-p
 
 interface Utterance { speaker: string; text: string; ts: number }
 export default function MeetingWorkspace({ model, language, prompt, transcript, answer, answerNavigation, busy, hintLoading, status,
-  error, level, systemLevel, micMuted, onMicToggle, draftText, othersDraft, liveDraft, copied, opacity, onOpacity, onLanguage, onModel, onHint, onStop, onHistory, onCopy, onClear, onLiveDraft, onCapture, onDiscard, onQuestion, onCancelHint }: {
+  error, onDismissError, level, systemLevel, micMuted, onMicToggle, draftText, othersDraft, liveDraft, copied, opacity, onOpacity, onLanguage, onModel, onHint, onStop, onHistory, onCopy, onClear, onLiveDraft, onCapture, onDiscard, onQuestion, onCancelHint }: {
   opacity: number
   onOpacity: (value: number) => void
   model?: string
   language: MeetingLanguage
   prompt: MeetingPromptProps
   transcript: Utterance[]
-  answer: { reply: string | null; model?: string; question?: string }
+  answer: { reply: string | null; model?: string; question?: string; error?: string }
   answerNavigation?: { key: string; label: string; canPrevious: boolean; canNext: boolean; isPreview: boolean; onPrevious: () => void; onNext: () => void }
   busy: boolean
   hintLoading: boolean
   status: string
   error: string | null
+  onDismissError: () => void
   level: number
   micMuted: boolean
   onMicToggle: () => void
@@ -61,7 +62,7 @@ export default function MeetingWorkspace({ model, language, prompt, transcript, 
         </button>
         <span className={systemLevel > 0.012 ? 'is-active' : ''}><OverlayIcon name="screen" size={16} /><span className="sr-only">System audio</span></span>
       </div>
-      <button type="button" className="meeting-primary" onClick={hintLoading ? onCancelHint : onHint} disabled={busy && !hintLoading} title={hintLoading ? 'Dừng câu trả lời đang tạo' : 'Gợi ý trả lời · ⌘⇧M'}>{hintLoading ? 'Dừng · đang soạn…' : 'Answer ⌘⇧M'}</button>
+      <button type="button" className="meeting-primary" onClick={onHint} disabled={busy || hintLoading} title="Gợi ý trả lời · ⌘⇧M">Answer ⌘⇧M</button>
       <button type="button" onClick={() => { setComposer(true); setCaptureTrigger(value => value + 1) }} disabled={busy || hintLoading}>Screenshot</button>
       <button type="button" aria-expanded={composer} onClick={() => setComposer(value => !value)}>Chat</button>
       <button type="button" aria-expanded={preferences} aria-controls="meeting-live-preferences" onClick={() => setPreferences(!preferences)}><OverlayIcon name="settings" size={15} /> Tuỳ chọn</button>
@@ -86,7 +87,10 @@ export default function MeetingWorkspace({ model, language, prompt, transcript, 
       <button type="button" aria-expanded={showTranscript} onClick={() => setShowTranscript(!showTranscript)}>Hội thoại gần đây ({transcript.length})</button>
     </div>
     {!showTranscript && liveDraft && draftText && <p className="meeting-draft-preview">Tôi · đang nói… {draftText}</p>}
-    {error && <p role="alert" className="meeting-error">{error}</p>}
+    {error && <div className="meeting-error meeting-session-warning">
+      <p role="alert">{error}</p>
+      <button type="button" aria-label="Đóng cảnh báo Meeting" onClick={onDismissError}>×</button>
+    </div>}
     <MeetingComposer open={composer} captureTrigger={captureTrigger} disabled={busy || hintLoading}
       onClose={() => setComposer(false)} onCapture={onCapture} onDiscard={onDiscard} onSend={onQuestion} />
     </div>
@@ -98,18 +102,20 @@ export default function MeetingWorkspace({ model, language, prompt, transcript, 
     </section>}
     <section className="meeting-answer" aria-label="Gợi ý trả lời" aria-busy={hintLoading}>
       <header><span><OverlayIcon name="spark" size={16} /> Gợi ý trả lời</span><div className="meeting-actions">
+        {hintLoading && <button type="button" onClick={onCancelHint}>Dừng soạn</button>}
         {answerNavigation && <nav className="meeting-answer-pages" aria-label="Lịch sử câu trả lời">
           <button type="button" aria-label="Câu trả lời trước" onClick={answerNavigation.onPrevious} disabled={!answerNavigation.canPrevious}>←</button>
           <span aria-live="polite">{answerNavigation.label}</span>
           <button type="button" aria-label="Câu trả lời tiếp theo" onClick={answerNavigation.onNext} disabled={!answerNavigation.canNext}>→</button>
         </nav>}
-        <button type="button" onClick={onCopy} disabled={!answer.reply}>{copied ? 'Đã copy ✓' : 'Copy'}</button>
-        <button type="button" onClick={onClear} disabled={!answer.reply || hintLoading} title="Ẩn gợi ý đang hiển thị, không xoá lịch sử câu trả lời hay context">Clear</button>
+        <button type="button" onClick={onCopy} disabled={!answer.reply || !!answer.error}>{copied ? 'Đã copy ✓' : 'Copy'}</button>
+        <button type="button" onClick={onClear} disabled={(!answer.reply && !answer.error) || hintLoading} title="Ẩn gợi ý đang hiển thị, không xoá lịch sử câu trả lời hay context">Clear</button>
       </div></header>
-      {answer.reply ? <div className="meeting-answer-content" key={answerNavigation?.key}>
+      {answer.reply || answer.error ? <div className="meeting-answer-content" key={answerNavigation?.key}>
         {answer.question && <p className="meeting-answer-question"><strong>Question:</strong> {answer.question}</p>}
-        <div className="md-content"><ReactMarkdown components={{ a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}>{answer.reply}</ReactMarkdown></div>
-        <p className="meeting-caption">Trả lời bằng {answer.model ?? model} · {(answerNavigation?.isPreview ?? hintLoading) ? 'đang nhận câu trả lời…' : 'gợi ý đã hoàn tất'}</p>
+        {answer.reply && <div className="md-content"><ReactMarkdown components={{ a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}>{answer.reply}</ReactMarkdown></div>}
+        {answer.error ? <p role="alert" className="meeting-error">{answer.error}</p>
+          : <p className="meeting-caption">Trả lời bằng {answer.model ?? model} · {(answerNavigation?.isPreview ?? hintLoading) ? 'đang nhận câu trả lời…' : 'gợi ý đã hoàn tất'}</p>}
       </div> : <div className="meeting-answer-empty">
         <OverlayIcon name="spark" size={28} /><h3>{hintLoading ? 'Đang chuẩn bị câu trả lời…' : 'Tập trung vào cuộc trò chuyện.'}</h3>
         <p>{hintLoading ? 'Đang chuẩn bị/gọi model. Đối phương vẫn được thu; mic theo trạng thái bật/tắt.' : 'Khi đối phương hỏi xong, bấm Answer hoặc ⌘⇧M. Context và format của bạn được dùng để soạn gợi ý.'}</p>

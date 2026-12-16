@@ -186,9 +186,19 @@ const TRUNCATION_NOTE =
   'Ask a follow-up to continue if needed.'
 
 class ProviderHttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly providerCode?: string) {
     super(message)
     this.name = 'ProviderHttpError'
+  }
+}
+
+function parseProviderHttpError(status: number, body: string, label: string): ProviderHttpError {
+  try {
+    const error = JSON.parse(body)?.error
+    const message = safeUpstreamMessage(error?.message) || `${label} ${status}`
+    return new ProviderHttpError(status, message, typeof error?.code === 'string' ? error.code : undefined)
+  } catch {
+    return new ProviderHttpError(status, `${label} ${status}: ${safeUpstreamMessage(body)}`)
   }
 }
 
@@ -197,7 +207,6 @@ async function callOpenAI(
   messages: ChatMessage[],
   onChunk: (text: string) => void,
   signal?: AbortSignal,
-  maxTokens = 4096,
   truncationNote = true
 ): Promise<void> {
   const baseUrl = openAIBaseUrl(config)
@@ -205,7 +214,7 @@ async function callOpenAI(
     model: config.model,
     messages,
     stream: true,
-    max_tokens: maxTokens,
+    max_tokens: 4096,
     temperature: 0.3
   })
   const parsedUrl = new url.URL(`${baseUrl}/chat/completions`)
@@ -234,14 +243,7 @@ async function callOpenAI(
             if (errBody.length < 8192) errBody += chunk.slice(0, 8192 - errBody.length)
           })
           res.on('error', () => reject(new ProviderHttpError(status, `API error ${status}: response stream lỗi.`)))
-          res.on('end', () => {
-            try {
-              const parsed = JSON.parse(errBody)
-              reject(new ProviderHttpError(status, safeUpstreamMessage(parsed.error?.message ?? `API error ${status}`)))
-            } catch {
-              reject(new ProviderHttpError(status, `API error ${status}: ${safeUpstreamMessage(errBody)}`))
-            }
-          })
+          res.on('end', () => reject(parseProviderHttpError(status, errBody, 'API error')))
           return
         }
 
@@ -249,16 +251,19 @@ async function callOpenAI(
         let buffer = ''
         let truncated = false
         let sawContent = false
+        let done = false
         let streamError: Error | null = null
         const consume = (line: string) => {
-          if (streamError) return
+          if (done || streamError) return
           const trimmed = line.trim()
           if (!trimmed.startsWith('data:')) return
           const data = trimmed.slice(5).trimStart()
-          if (!data || data === '[DONE]') return
+          if (data === '[DONE]') { done = true; return }
+          if (!data) return
           let json: any
           try { json = JSON.parse(data) } catch { return }
-          if (json.error) { streamError = new Error(safeUpstreamMessage(json.error.message ?? 'Provider stream error')); return }
+          if (!json || typeof json !== 'object') return
+          if (json.error) { streamError = new Error(safeUpstreamMessage(json.error.message) || 'Provider stream error'); return }
           const choice = json.choices?.[0]
           const delta = choice?.delta?.content
           if (typeof delta === 'string' && delta) { sawContent = true; onChunk(delta) }
@@ -266,6 +271,12 @@ async function callOpenAI(
           if (choice?.finish_reason === 'content_filter' || choice?.finish_reason === 'safety') {
             streamError = new Error('Provider chặn nội dung trả lời (content filter/safety).')
           }
+        }
+        const complete = () => {
+          if (streamError) { reject(streamError); return }
+          if (!sawContent) { reject(new Error('Provider không trả về nội dung trả lời.')); return }
+          if (truncated && truncationNote) onChunk(TRUNCATION_NOTE)
+          resolve()
         }
         res.on('data', (chunk: string) => {
           buffer += chunk
@@ -278,15 +289,16 @@ async function callOpenAI(
           const lines = buffer.split('\n')
           buffer = lines.pop() ?? ''
           for (const line of lines) consume(line)
+          if (done || streamError) {
+            complete()
+            res.destroy()
+          }
         })
 
         res.on('end', () => {
           // Process a final frame even if the provider omitted the trailing newline.
           if (buffer.trim()) consume(buffer)
-          if (streamError) { reject(streamError); return }
-          if (!sawContent) { reject(new Error('Provider không trả về nội dung trả lời.')); return }
-          if (truncated && truncationNote) onChunk(TRUNCATION_NOTE)
-          resolve()
+          complete()
         })
         res.on('error', reject)
       }
@@ -333,7 +345,6 @@ async function callGemini(
   meetingContext?: string,
   signal?: AbortSignal,
   history: ChatTurn[] = [],
-  maxTokens = 4096,
   truncationNote = true
 ): Promise<void> {
   const parts: GeminiPart[] = []
@@ -368,7 +379,7 @@ async function callGemini(
     systemInstruction: { parts: [{ text: meetingContext || CODING_SYSTEM_PROMPT }] },
     generationConfig: {
       temperature: 0.3,
-      maxOutputTokens: maxTokens
+      maxOutputTokens: 4096
     }
   })
 
@@ -400,9 +411,7 @@ async function callGemini(
             if (errBody.length < 8192) errBody += chunk.slice(0, 8192 - errBody.length)
           })
           res.on('error', () => reject(new ProviderHttpError(status, `Gemini API error ${status}: response stream lỗi.`)))
-          res.on('end', () => {
-            reject(new ProviderHttpError(status, `Gemini API error ${status}: ${safeUpstreamMessage(errBody)}`))
-          })
+          res.on('end', () => reject(parseProviderHttpError(status, errBody, 'Gemini API error')))
           return
         }
 
@@ -419,16 +428,17 @@ async function callGemini(
           if (!data || data === '[DONE]') return
           let json: any
           try { json = JSON.parse(data) } catch { return }
-          if (json.error) { streamError = new Error(safeUpstreamMessage(json.error.message ?? 'Gemini stream error')); return }
-          if (json.promptFeedback?.blockReason) {
-            streamError = new Error(`Gemini chặn prompt (${json.promptFeedback.blockReason}).`)
+          if (!json || typeof json !== 'object') return
+          if (json.error) { streamError = new Error(safeUpstreamMessage(json.error.message) || 'Gemini stream error'); return }
+          const blockReason = json.promptFeedback?.blockReason
+          if (typeof blockReason === 'string' && blockReason) {
+            streamError = new Error(`Gemini chặn prompt (${blockReason}).`)
             return
           }
           const candidate = json.candidates?.[0]
-          const text = (candidate?.content?.parts ?? [])
-            .filter((part: { thought?: boolean }) => !part.thought)
-            .map((part: { text?: string }) => part.text ?? '')
-            .join('')
+          const parts = candidate?.content?.parts
+          const text = Array.isArray(parts) ? parts.map((part) =>
+            !part?.thought && typeof part?.text === 'string' ? part.text : '').join('') : ''
           if (text) { sawContent = true; onChunk(text) }
           if (candidate?.finishReason === 'MAX_TOKENS') truncated = true
           if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT'].includes(candidate?.finishReason)) {
@@ -446,6 +456,10 @@ async function callGemini(
           const lines = buffer.split('\n')
           buffer = lines.pop() ?? ''
           for (const line of lines) consume(line)
+          if (streamError) {
+            reject(streamError)
+            res.destroy()
+          }
         })
 
         res.on('end', () => {
@@ -543,7 +557,8 @@ function publicApiBaseUrl(value: string): string {
   }
 }
 
-function safeUpstreamMessage(value: string, max = 300): string {
+function safeUpstreamMessage(value: unknown, max = 300): string {
+  if (typeof value !== 'string') return ''
   return value
     .replace(/sk-[A-Za-z0-9_-]+/g, 'sk-***')
     .replace(/key=[^&\s]+/gi, 'key=***')
@@ -784,10 +799,6 @@ const VISION_FIRST_TOKEN_TIMEOUT_MS = typeof configuredVisionTimeout === 'number
   ? configuredVisionTimeout
   : 20000
 
-// Model routes that rejected the 8192 coding budget; skip the doomed first
-// attempt (a full round-trip) on later requests to the same route.
-const reducedTokenRoutes = new Set<string>()
-
 async function handleAsk(req: AskRequest, res: http.ServerResponse, contexts: MeetingContextStore, preflights: MeetingPreflightStore): Promise<void> {
   if (!req || typeof req.question !== 'string' || !req.question.trim()) {
     res.writeHead(400)
@@ -857,7 +868,6 @@ async function handleAsk(req: AskRequest, res: http.ServerResponse, contexts: Me
   // Coding history is renderer-owned and bounded; Meeting keeps its own cached
   // context and must not receive duplicated transcript turns.
   const history = req.meetingSession ? [] : normalizeChatHistory(req.history)
-  const maxTokens = req.meetingSession ? 4096 : 8192
 
   const controller = new AbortController()
   const disconnect = () => { if (!res.writableEnded) controller.abort() }
@@ -886,29 +896,24 @@ async function handleAsk(req: AskRequest, res: http.ServerResponse, contexts: Me
         }
         sendSSE(res, chunk)
       }
-      const run = async (tokens: number) => {
+      const run = async (priorTurns: ChatTurn[]) => {
         if (pinnedProvider === 'gemini') {
-          await callGemini(attemptConfig, req.question, req.imagePath ?? null, onChunk, meetingContext, attemptController.signal, history, tokens, truncationNote)
+          await callGemini(attemptConfig, req.question, req.imagePath ?? null, onChunk, meetingContext, attemptController.signal, priorTurns, truncationNote)
         } else {
-          const messages = buildOpenAIMessages(req.question, req.imagePath ?? null, attemptConfig, meetingContext, history)
-          await callOpenAI(attemptConfig, messages, onChunk, attemptController.signal, tokens, truncationNote)
+          const messages = buildOpenAIMessages(req.question, req.imagePath ?? null, attemptConfig, meetingContext, priorTurns)
+          await callOpenAI(attemptConfig, messages, onChunk, attemptController.signal, truncationNote)
         }
       }
-      const route = `${pinnedProvider}|${pinnedBaseUrl}|${model}`
-      const budget = reducedTokenRoutes.has(route) ? 4096 : maxTokens
       try {
         try {
-          await run(budget)
+          await run(history)
         } catch (error) {
-          const tokenLimit = !req.meetingSession && budget > 4096
-            && error instanceof ProviderHttpError && error.status === 400
-            && /max_(tokens|output_tokens|completion_tokens)/i.test(error.message)
-          if (!tokenLimit || controller.signal.aborted || attemptController.signal.aborted) throw error
-          log('Provider rejected the coding token budget; retrying with 4096')
-          // "input + max_tokens exceeds context" depends on this prompt's size,
-          // not the route, so it must not cap later short requests.
-          if (!/context|input|prompt/i.test(error.message)) reducedTokenRoutes.add(route)
-          await run(4096)
+          const inputTooLong = error instanceof ProviderHttpError && error.status === 400
+            && (error.providerCode === 'context_length_exceeded'
+              || /context[ _-]+length[ _-]+exceeded|maximum context length|input token count(?:\s*\([\d,]+\))?\s+exceeds/i.test(error.message))
+          if (!history.length || !inputTooLong || state.emitted || attemptController.signal.aborted) throw error
+          log('Provider rejected the prompt size; retrying the current Coding question without history')
+          await run([])
         }
         lastError = null
         break
@@ -970,17 +975,19 @@ export function readEditorContext(): EditorContext {
   let total = 0
   // Read line-by-line so a select-all or a minified line cannot allocate the
   // entire document before the 16k cap is applied.
-  for (let line = startLine; line <= endLine && total < MAX_CODE_CHARS; line++) {
+  let line = startLine
+  for (; line <= endLine && total < MAX_CODE_CHARS; line++) {
     const startChar = Number.isFinite(start.character) ? start.character : 0
     const endChar = Number.isFinite(end.character) ? end.character : startChar + MAX_LINE_CHARS
-    const from = selected && line === start.line ? Math.min(startChar, MAX_LINE_CHARS) : 0
+    const from = selected && line === start.line ? startChar : 0
     const requestedTo = selected && line === end.line ? endChar : from + MAX_LINE_CHARS
     const to = Math.max(from, Math.min(requestedTo, from + MAX_LINE_CHARS))
     const text = document.getText(new vscode.Range(line, from, line, to))
-    if (text.length >= MAX_LINE_CHARS) truncated = true
+    if (requestedTo > to || (text.length >= MAX_LINE_CHARS && (!selected || line !== end.line))) truncated = true
     chunks.push(text)
     total += text.length + 1
   }
+  if (line <= endLine) truncated = true
   let raw = chunks.join('\n')
   if (raw.length > MAX_CODE_CHARS) {
     raw = raw.slice(0, MAX_CODE_CHARS)

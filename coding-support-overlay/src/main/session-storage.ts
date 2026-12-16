@@ -39,10 +39,6 @@ export interface SessionSummary {
 
 const SESSIONS_DIR = path.join(app.getPath('userData'), 'sessions')
 const ACTIVE_SESSION_FILE = path.join(app.getPath('userData'), 'active-session.txt')
-const MAX_MESSAGES = 5000
-const MAX_MESSAGE_CHARS = 100_000
-const MAX_TOTAL_CHARS = 10_000_000
-const MAX_TITLE_CHARS = 200
 
 // All mutations go through one queue. clearAllSessions() therefore cannot
 // unlink a file while an earlier updateSession()/saveSession() is about to
@@ -68,13 +64,12 @@ async function ensureSessionsDir(): Promise<void> {
 
 async function writeFileAtomic(file: string, data: string): Promise<void> {
   const temp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
-  await fs.writeFile(temp, data, { encoding: 'utf-8', mode: 0o600 })
+  const handle = await fs.open(temp, 'wx', 0o600)
   try {
+    try { await handle.writeFile(data, 'utf-8') }
+    finally { await handle.close() }
     await fs.rename(temp, file)
-  } catch {
-    // Windows can refuse rename over an existing file; fall back to a direct
-    // write while still holding the storage lock.
-    await fs.writeFile(file, data, { encoding: 'utf-8', mode: 0o600 })
+  } finally {
     await fs.unlink(temp).catch(() => {})
   }
 }
@@ -87,35 +82,33 @@ function generateSessionTitle(messages: Message[]): string {
   return preview.length < firstUserMsg.content.length ? `${preview}...` : preview
 }
 
-function normalizeMessage(value: unknown): Message | null {
+function normalizeMessage(value: unknown, fallbackTimestamp: number): Message | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<Message>
   if ((raw.role !== 'user' && raw.role !== 'assistant')
     || typeof raw.content !== 'string'
-    || typeof raw.id !== 'string' || !raw.id
-    || typeof raw.timestamp !== 'number' || !Number.isFinite(raw.timestamp)) {
+    || typeof raw.id !== 'string' || !raw.id) {
     return null
   }
+  const timestamp = typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : fallbackTimestamp
   return {
-    id: raw.id.slice(0, 64),
+    id: raw.id,
     role: raw.role,
-    content: raw.content.slice(0, MAX_MESSAGE_CHARS),
-    timestamp: raw.timestamp,
+    content: raw.content,
+    timestamp,
     ...(raw.isError === true ? { isError: true } : {}),
     ...(raw.isStreaming === true ? { isStreaming: true } : {}),
     ...(raw.hasScreenshot === true ? { hasScreenshot: true } : {})
   }
 }
 
-function normalizeSession(value: unknown, requestedId?: string): Session | null {
+function normalizeSession(value: unknown, id: string): Session | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<Session>
-  const id = validSessionId(raw.id) ? raw.id : requestedId
-  if (!id) return null
-  const messages = (Array.isArray(raw.messages) ? raw.messages : [])
-    .map(normalizeMessage)
-    .filter((message): message is Message => !!message)
   const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now()
+  const messages = (Array.isArray(raw.messages) ? raw.messages : [])
+    .map(message => normalizeMessage(message, createdAt))
+    .filter((message): message is Message => !!message)
   const lastActive = typeof raw.lastActive === 'number' && Number.isFinite(raw.lastActive) ? raw.lastActive : createdAt
   const metadata = raw.metadata && typeof raw.metadata === 'object'
     ? {
@@ -125,7 +118,7 @@ function normalizeSession(value: unknown, requestedId?: string): Session | null 
     : { totalQuestions: 0, totalScreenshots: 0 }
   return {
     id,
-    title: typeof raw.title === 'string' ? raw.title.slice(0, MAX_TITLE_CHARS) : 'New Session',
+    title: typeof raw.title === 'string' ? raw.title : 'New Session',
     createdAt,
     lastActive,
     messages,
@@ -133,21 +126,15 @@ function normalizeSession(value: unknown, requestedId?: string): Session | null 
   }
 }
 
-function normalizeMessages(value: unknown): Message[] | null {
+function normalizeMessages(value: unknown, fallbackTimestamp: number): Message[] | null {
   if (!Array.isArray(value)) return null
   const messages: Message[] = []
   for (const item of value) {
-    const message = normalizeMessage(item)
+    const message = normalizeMessage(item, fallbackTimestamp)
     if (!message) return null
     messages.push(message)
   }
-  // Over the caps, drop the oldest messages instead of refusing the whole save,
-  // so new turns of a very long session are never silently lost.
-  let total = messages.reduce((sum, message) => sum + message.content.length, 0)
-  let drop = Math.max(0, messages.length - MAX_MESSAGES)
-  for (let i = 0; i < drop; i++) total -= messages[i].content.length
-  while (total > MAX_TOTAL_CHARS && drop < messages.length - 1) total -= messages[drop++].content.length
-  return drop ? messages.slice(drop) : messages
+  return messages
 }
 
 async function saveSessionUnlocked(session: Session): Promise<void> {
@@ -155,7 +142,7 @@ async function saveSessionUnlocked(session: Session): Promise<void> {
   await ensureSessionsDir()
   const sessionPath = path.join(SESSIONS_DIR, `${session.id}.json`)
   await writeFileAtomic(sessionPath, JSON.stringify(session, null, 2))
-  await fs.writeFile(ACTIVE_SESSION_FILE, session.id, { encoding: 'utf-8', mode: 0o600 })
+  await writeFileAtomic(ACTIVE_SESSION_FILE, session.id)
 }
 
 export async function saveSession(session: Session): Promise<void> {
@@ -198,16 +185,15 @@ export async function getAllSessions(): Promise<Session[]> {
   return await readAllSessions()
 }
 
-function summaryFromRaw(value: unknown, requestedId: string): SessionSummary | null {
+function summaryFromRaw(value: unknown, id: string): SessionSummary | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<Session>
-  const id = validSessionId(raw.id) ? raw.id : requestedId
   const messages = Array.isArray(raw.messages) ? raw.messages : []
   const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now()
   const lastActive = typeof raw.lastActive === 'number' && Number.isFinite(raw.lastActive) ? raw.lastActive : createdAt
   return {
     id,
-    title: typeof raw.title === 'string' ? raw.title.slice(0, MAX_TITLE_CHARS) : 'New Session',
+    title: typeof raw.title === 'string' ? raw.title : 'New Session',
     createdAt,
     lastActive,
     messageCount: messages.length,
@@ -245,7 +231,7 @@ export async function getSessionSummaries(): Promise<SessionSummary[]> {
   }
 }
 
-export async function getActiveSessionId(): Promise<string | null> {
+async function getActiveSessionIdUnlocked(): Promise<string | null> {
   try {
     if (!existsSync(ACTIVE_SESSION_FILE)) return null
     const sessionId = (await fs.readFile(ACTIVE_SESSION_FILE, 'utf-8')).trim()
@@ -258,6 +244,10 @@ export async function getActiveSessionId(): Promise<string | null> {
     console.error('Failed to read active session:', error)
     return null
   }
+}
+
+export function getActiveSessionId(): Promise<string | null> {
+  return withStorageLock(getActiveSessionIdUnlocked)
 }
 
 export async function createNewSession(): Promise<Session> {
@@ -290,7 +280,7 @@ export async function updateSession(
     if (!session) return null
 
     if (updates.addMessage !== undefined) {
-      const addMessage = normalizeMessage(updates.addMessage)
+      const addMessage = normalizeMessage(updates.addMessage, Date.now())
       if (!addMessage) {
         console.error('Rejected invalid addMessage payload')
         return null
@@ -307,7 +297,7 @@ export async function updateSession(
     }
 
     if (updates.messages !== undefined) {
-      const messages = normalizeMessages(updates.messages)
+      const messages = normalizeMessages(updates.messages, session.createdAt)
       if (!messages) {
         console.error('Rejected invalid messages payload')
         return null
@@ -323,7 +313,7 @@ export async function updateSession(
 
     if (updates.title !== undefined) {
       if (typeof updates.title !== 'string') return null
-      session.title = updates.title.slice(0, MAX_TITLE_CHARS)
+      session.title = updates.title
     }
 
     session.lastActive = Date.now()
@@ -337,7 +327,7 @@ export async function deleteSession(sessionId: string): Promise<boolean> {
   return await withStorageLock(async () => {
     try {
       await fs.unlink(path.join(SESSIONS_DIR, `${sessionId}.json`))
-      const activeId = await getActiveSessionId()
+      const activeId = await getActiveSessionIdUnlocked()
       if (activeId === sessionId) await fs.unlink(ACTIVE_SESSION_FILE).catch(() => {})
       return true
     } catch (error) {

@@ -569,20 +569,35 @@ export default function App() {
     await window.api.cancelRequest().catch(() => false)
   }, [])
 
+  const handleInputFocus = useCallback(() => {
+    if (focusReleaseTimerRef.current) {
+      clearTimeout(focusReleaseTimerRef.current)
+      focusReleaseTimerRef.current = null
+    }
+    windowFocusableRef.current = true
+    void window.api.toggleFocusable(true)
+  }, [])
+
   const handlePasteClipboard = useCallback(async () => {
+    const input = inputRef.current
     try {
       const text = await window.api.readClipboard()
+      if (!input || inputRef.current !== input) return
       if (!text.trim()) { setNotice('Clipboard trống.'); return }
       setNotice(null)
       setInputValue(text)
+      handleInputFocus()
+      input.focus()
     } catch {
       setNotice('Không đọc được clipboard.')
     }
-  }, [])
+  }, [handleInputFocus])
 
   const handleReadEditorContext = useCallback(async () => {
+    const input = inputRef.current
     try {
       const context = await window.api.readEditorContext()
+      if (!input || inputRef.current !== input) return
       if (!context.ok || !context.code?.trim()) {
         setNotice(context.error || 'Không có code trong editor. Mở file hoặc bôi đen đoạn code trước.')
         return
@@ -596,13 +611,15 @@ export default function App() {
       const diagnostics = context.diagnostics?.length
         ? `Diagnostics:\n${context.diagnostics.map(item => `- [${item.severity}] line ${item.line}: ${item.message}`).join('\n')}`
         : ''
-      const truncated = context.truncated ? '\n\n[Context was truncated to 16.000 characters.]' : ''
+      const truncated = context.truncated ? '\n\n[Editor context was shortened. Select a smaller range for the full text.]' : ''
       const text = `${heading}\n\n\`\`\`${language}\n${context.code}\n\`\`\`${diagnostics ? `\n\n${diagnostics}` : ''}${truncated}`
       setInputValue(text)
+      handleInputFocus()
+      input.focus()
     } catch {
       setNotice('Không lấy được code từ Cursor. Kiểm tra Bridge rồi thử lại.')
     }
-  }, [])
+  }, [handleInputFocus])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -656,15 +673,6 @@ export default function App() {
     setCurrentSession(newSession)
     setAllSessions(await window.api.session.getAll())
     setShowSettings(false)
-  }, [])
-
-  const handleInputFocus = useCallback(() => {
-    if (focusReleaseTimerRef.current) {
-      clearTimeout(focusReleaseTimerRef.current)
-      focusReleaseTimerRef.current = null
-    }
-    windowFocusableRef.current = true
-    void window.api.toggleFocusable(true)
   }, [])
 
   const handleInputBlur = useCallback(() => {

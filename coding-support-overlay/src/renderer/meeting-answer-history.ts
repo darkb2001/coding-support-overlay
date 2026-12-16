@@ -1,4 +1,4 @@
-export interface AnswerPage { reply: string; model?: string; question?: string }
+export interface AnswerPage { reply: string; model?: string; question?: string; error?: string }
 export interface AnswerHistory {
   pages: AnswerPage[]
   selected: number
@@ -10,7 +10,7 @@ export const initialAnswerHistory: AnswerHistory = { pages: [], selected: -1, vi
 export type AnswerHistoryAction =
   | { type: 'start' | 'cancel' | 'clear' | 'reset' }
   | { type: 'preview' | 'complete'; page: AnswerPage }
-  | { type: 'fail'; error: string }
+  | { type: 'fail'; error: string; question?: string }
   | { type: 'navigate'; direction: -1 | 1 }
 
 // UI-only session pages, never fed back into the model or persisted to localStorage.
@@ -31,10 +31,7 @@ export function answerHistoryReducer(state: AnswerHistory, action: AnswerHistory
       selected: state.view === 'live' ? state.pages.length - 1 : state.selected }
     case 'fail': {
       const error = action.error.trim() || 'Không tạo được câu trả lời.'
-      const partial = state.preview?.reply?.trim() ? state.preview : null
-      const failedPage: AnswerPage = partial
-        ? { ...partial, reply: `${partial.reply}\n\n> ⚠️ ${error}` }
-        : { reply: `⚠️ ${error}` }
+      const failedPage: AnswerPage = { reply: '', question: action.question, ...state.preview, error }
       const follow = !state.pending || state.view === 'live'
       return { ...state, pages: [...state.pages, failedPage],
         selected: follow ? state.pages.length : state.selected,
@@ -56,7 +53,8 @@ export function answerHistoryView(state: AnswerHistory) {
   const page = state.view === 'page' ? state.pages[state.selected] : state.view === 'live' ? state.preview : null
   const position = state.view === 'live' ? state.pages.length : state.selected
   return {
-    answer: { reply: page?.reply ?? null, model: page?.model, question: page?.question },
+    answer: { reply: page?.reply || null, model: page?.model, question: page?.question,
+      ...(page?.error ? { error: page.error } : {}) },
     key: state.view === 'page' ? `page-${state.selected}` : state.view,
     label: state.view === 'live' && state.pending ? `Đang soạn · ${state.pages.length} đã lưu`
       : `${state.view === 'page' ? state.selected + 1 : 0} / ${state.pages.length}`,

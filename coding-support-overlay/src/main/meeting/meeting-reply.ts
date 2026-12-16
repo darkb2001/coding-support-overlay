@@ -83,7 +83,6 @@ export function createMeetingReplyHandler(runtime: Runtime,
           tokenAtStart, (reply) => {
             if (runtime.current === state && !controller.signal.aborted) {
               receivedPreview = true
-              arm('generating', generationBudget)
               runtime.send('meeting:reply-hint', { reply, model: modelAtStart, question, partial: true })
             }
           }, { coding, question: manual ? question : '', imagePath,
@@ -101,17 +100,19 @@ export function createMeetingReplyHandler(runtime: Runtime,
         if (!res.reply.trim()) return { ok: false, error: 'AI không trả về gợi ý hợp lệ.' }
         if (coding) state.rememberReply(question, res.reply, 'coding', !!settings.imageId)
         else state.rememberReply(question, res.reply)
-        // Show the answer first; saving for post-interview review must never
-        // delay it, and a disk failure must never hide a valid answer. The task
-        // still awaits the write so stopMeeting can drain it.
-        runtime.send('meeting:reply-hint', { reply: res.reply, model: modelAtStart, question })
-        await appendAnswer(state.meta, {
+        // Queue the write before publishing the final. Stop's export uses the
+        // same storage queue, and the next request need not wait for disk I/O.
+        void appendAnswer(state.meta, {
           question,
           reply: res.reply,
           model: modelAtStart,
           kind: coding ? 'coding' : 'meeting',
           ts: Date.now()
-        }).catch(() => {})
+        }).catch(() => {
+          state.answerSaveFailed = true
+          if (runtime.current === state && !state.closed) runtime.send('meeting:error', 'Câu trả lời đã hiển thị nhưng chưa lưu được vào lịch sử Meeting.')
+        })
+        runtime.send('meeting:reply-hint', { reply: res.reply, model: modelAtStart, question })
         return { ok: true }
       } catch (error) {
         if ((controller.signal.aborted && controller.signal.reason !== 'meeting-timeout') || runtime.current !== state || state.closed) {
@@ -124,7 +125,6 @@ export function createMeetingReplyHandler(runtime: Runtime,
             : `Quá ${seconds} giây khi chuẩn bị/chốt transcript; chưa gọi AI. Kiểm tra trạng thái STT.`)
           : `Model ${modelAtStart ?? ''} ${receivedPreview || receivedActivity ? 'chưa hoàn tất câu trả lời' : 'chưa trả về nội dung trả lời'} sau ${seconds} giây chờ AI. Đã hủy yêu cầu; không tự gửi lại. Giữ ảnh/câu hỏi để bạn thử lại nếu muốn.`)
           : error instanceof Error ? error.message : String(error)
-        runtime.send('meeting:error', detail)
         return { ok: false, error: detail, ...(timedOut ? { code: 'MEETING_REPLY_TIMEOUT', stage: phase,
           timeoutMs: budgetMs, elapsedMs: Date.now() - started, receivedPreview } : {}) }
       } finally {

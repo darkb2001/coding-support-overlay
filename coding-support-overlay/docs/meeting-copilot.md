@@ -62,8 +62,8 @@ not a real model/provider response or an actual recording.
 
 The answer header has previous/next arrows and a page counter. Each successful
 Answer or Chat/screenshot response appends exactly one page (question, full text,
-original model). Partial previews are temporary; failed/cancelled attempts never
-become saved pages. While pending, back browses completed pages and next can
+original model). Failed attempts show the error and any partial text during the
+session. Only completed answers are written to history. While pending, back browses completed pages and next can
 return to live preview; completion increments the count without stealing an old
 page being read. Navigation resets content scroll and Copy feedback.
 
@@ -137,19 +137,17 @@ reads it automatically. Both must be updated together.
 - Only the explicit image on that request is sent. For follow-ups needing the
   original image, attach again; textual previous answers may be truncated. Failed
   sends keep draft/preview. Up to six recent pairs / 18k serialized characters are
-  kept per context (Meeting versus coding) in memory, cleared at Meeting close;
-  chat/image history is not in the audio
-  transcript/Markdown export or localStorage. Unsent draft is workspace-local;
+  kept per context (Meeting versus coding) in memory, cleared at Meeting close.
+  Completed Chat and image answers are stored alongside the transcript and exported
+  in a separate Markdown section. Unsent draft is workspace-local;
   leaving for History/ending/reloading can clear it. Collapse keeps the mounted tree.
 - Requires a vision-capable model and the configured **Vision Supported** flag.
   Text preflight/catalog IDs are not proof of vision support. Disabled vision or
   rejected provider requests are explicit; no text-only or model fallback.
-- Since overlay **1.0.17**, Chat/image generation has a 180s model-phase cap;
-  regular Answer has 90s. Preparation/confirmed transcript has a separate 60s cap,
-  with the realtime flush still using its shorter transport deadline. Deadline
-  errors distinguish those stages and first-preview progress; Stop/model/language
-  cancellation is not misreported as timeout. This does not guarantee a provider
-  will finish within the new limit. No auto-retry; audio continues until Meeting ends.
+- Chat/image waits up to 180 seconds without new response text, and Answer waits
+  up to 90 seconds. Each new chunk restarts that wait. Preparation has a separate
+  60-second deadline and the realtime transcript flush has its own shorter deadline.
+  **Dừng soạn** cancels the response while audio capture continues.
 - Answer and Chat share the busy/cancel path. Model/language change or Stop cancels
   in-flight work and suppresses stale finals/history. Bridge disconnect now aborts
   its upstream request; provider accounting may still bill already generated tokens.
@@ -229,8 +227,7 @@ This is not simultaneous Vietnamese-English recognition in Enhanced.
 
 Optional Melia stays multilingual with vi/en hints; the dropdown changes answer
 language only. Legacy Whisper/Groq applies selection to subsequent clips. An
-in-flight old-language answer is cancelled; failed/cancelled streaming previews
-are cleared. Completed answers and existing history are never translated.
+in-flight old-language answer is cancelled. Completed answers retain their language.
 
 ## Behavior
 
@@ -320,15 +317,10 @@ Enhanced may round it down or suppress a duplicate after automatic endpointing.
 End sends EndOfStream, waits for EndOfTranscript and completes socket closure.
 Quit retains its existing five-second cleanup deadline.
 
-Default **Enhanced** includes a curated English vocabulary tailored to your CV +
-Java Software Engineer / Solution Engineer JDs (Java/Spring, data management/
-integration, Kafka/IBM MQ/Oracle, AWS/Docker/Kubernetes/CI-CD, solution delivery,
-AI agentic engineering). Abbreviations include `sounds_like` pronunciations
-(e.g. API → `A P I`, SQL → `S Q L` / `sequel`). It is intentionally English-only:
-the audio is Vietnamese with English technical words. Add account-specific terms
-with `SPEECHMATICS_ADDITIONAL_VOCAB` (content|sounds like). Use
-`SPEECHMATICS_VOCAB_PROFILE=full` (135 terms, default) or `core` (86
-Java/Data/DB/DevOps terms) if first-session initialization feels slow. The custom
+Default **Enhanced** includes 13 standard English technical terms. Use
+`SPEECHMATICS_VOCAB_PROFILE=full` (135 terms) or `core` (86 Java/Data/DB/DevOps
+terms) to opt in to Java interview vocabulary with `sounds_like` pronunciations.
+Add account-specific terms with `SPEECHMATICS_ADDITIONAL_VOCAB` (content|sounds like). The custom
 dictionary is Enhanced-only and can add a one-time session-start delay; Melia 1
 explicitly does not support it. No CV/JD is sent to Speechmatics. Optional
 `SPEECHMATICS_MODEL=melia-1` uses `language=multi`,

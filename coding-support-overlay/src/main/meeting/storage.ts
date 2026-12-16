@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import path from 'path'
 import fs from 'fs/promises'
-import { existsSync } from 'fs'
+import { constants, existsSync } from 'fs'
 import type { Utterance } from './suggester'
 
 export interface MeetingMeta {
@@ -49,41 +49,40 @@ async function ensureDir(): Promise<void> {
 }
 
 export async function createMeeting(): Promise<MeetingMeta> {
-  await ensureDir()
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-  const jsonlPath = path.join(meetingsDir(), `${id}.jsonl`)
-  const meta: MeetingMeta = {
-    id,
-    title: `Meeting ${new Date().toLocaleString()}`,
-    createdAt: Date.now(),
-    jsonlPath
-  }
-  // Header line so the file is self-describing
-  await fs.writeFile(jsonlPath, JSON.stringify({ type: 'meta', ...meta }) + '\n', { encoding: 'utf-8', mode: 0o600 })
-  return meta
+  return withMeetingStorageLock(async () => {
+    await ensureDir()
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+    const jsonlPath = path.join(meetingsDir(), `${id}.jsonl`)
+    const meta: MeetingMeta = {
+      id,
+      title: `Meeting ${new Date().toLocaleString()}`,
+      createdAt: Date.now(),
+      jsonlPath
+    }
+    await fs.writeFile(jsonlPath, JSON.stringify({ type: 'meta', ...meta }) + '\n', { encoding: 'utf-8', mode: 0o600, flag: 'wx' })
+    return meta
+  })
 }
 
-export async function appendUtterance(meta: MeetingMeta, u: Utterance): Promise<void> {
-  const line = JSON.stringify({ type: 'utterance', ...u }) + '\n'
-  await withMeetingStorageLock(async () => {
-    const file = safeMeetingPath(meta)
-    // Do not recreate a meeting that was deleted while a late transcript
-    // final was still in flight.
-    try { await fs.access(file) } catch { return }
-    await fs.appendFile(file, line, 'utf-8')
+function appendRecord(meta: MeetingMeta, record: object): Promise<void> {
+  return withMeetingStorageLock(async () => {
+    // Open an existing log atomically so late writes cannot recreate a deleted meeting.
+    const file = await fs.open(safeMeetingPath(meta), constants.O_WRONLY | constants.O_APPEND)
+    try {
+      await file.writeFile(JSON.stringify(record) + '\n', 'utf-8')
+    } finally {
+      await file.close()
+    }
   })
+}
+
+export function appendUtterance(meta: MeetingMeta, u: Utterance): Promise<void> {
+  return appendRecord(meta, { type: 'utterance', ...u })
 }
 
 // AI answers are part of the interview record, not just renderer state.
-export async function appendAnswer(meta: MeetingMeta, answer: MeetingAnswer): Promise<void> {
-  const line = JSON.stringify({ type: 'answer', ...answer }) + '\n'
-  await withMeetingStorageLock(async () => {
-    const file = safeMeetingPath(meta)
-    // A late answer after the user deleted the meeting must not recreate a
-    // header-less log. Deletion and append are serialized by this lock.
-    try { await fs.access(file) } catch { return }
-    await fs.appendFile(file, line, 'utf-8')
-  })
+export function appendAnswer(meta: MeetingMeta, answer: MeetingAnswer): Promise<void> {
+  return appendRecord(meta, { type: 'answer', ...answer })
 }
 
 /**
@@ -93,12 +92,7 @@ export async function appendAnswer(meta: MeetingMeta, answer: MeetingAnswer): Pr
 export async function exportMarkdown(meta: MeetingMeta): Promise<string> {
   return await withMeetingStorageLock(async () => {
   const jsonlPath = safeMeetingPath(meta)
-  let raw = ''
-  try {
-    raw = await fs.readFile(jsonlPath, 'utf-8')
-  } catch {
-    raw = ''
-  }
+  const raw = await fs.readFile(jsonlPath, 'utf-8')
 
   const lines = raw.split('\n').filter(Boolean)
   const utterances: Utterance[] = []
@@ -262,7 +256,7 @@ export async function clearAllMeetings(): Promise<boolean> {
   return await withMeetingStorageLock(async () => {
     try {
       const dir = meetingsDir()
-      const entries = await fs.readdir(dir).catch(() => [] as string[])
+      const entries = await fs.readdir(dir)
       let ok = true
       for (const name of entries) {
         if (!name.endsWith('.jsonl') && !name.endsWith('.md')) continue
@@ -270,8 +264,8 @@ export async function clearAllMeetings(): Promise<boolean> {
         catch { ok = false }
       }
       return ok
-    } catch {
-      return false
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
     }
   })
 }

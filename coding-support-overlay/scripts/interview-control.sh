@@ -127,11 +127,7 @@ stop_overlay() {
     # shellcheck disable=SC2086
     kill -TERM $pids 2>/dev/null || true
     if ! wait_pids_gone 60 overlay_electron_pids; then
-      pids="$(overlay_electron_pids)"
-      say "Overlay chưa thoát sau 12s; buộc dừng (SIGKILL)."
-      # shellcheck disable=SC2086
-      kill -KILL $pids 2>/dev/null || true
-      sleep 0.5
+      die "Overlay chưa thoát sau 12s. Kiểm tra Meeting và thử lại sau khi lưu transcript."
     fi
   else
     say "Overlay không chạy."

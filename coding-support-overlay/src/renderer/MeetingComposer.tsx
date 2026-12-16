@@ -86,7 +86,7 @@ export default function MeetingComposer({ open, captureTrigger, disabled, onClos
           <details><summary>Xem ảnh lớn</summary><img src={image.dataUrl} alt="Xem trước toàn bộ ảnh gửi AI" /></details>
         </div>
       </div>}
-      <p className="meeting-caption">{sending ? 'Đang chờ model, tối đa 180 giây cho Chat/ảnh sau bước chuẩn bị. Không tự gửi lại; audio vẫn được thu cho đến khi Kết thúc Meeting.' : 'Chụp màn hình chứa overlay, không gửi ngay. Kiểm tra dữ liệu riêng tư trước khi Gửi. Ảnh chỉ đính kèm ở lượt này; cần model hỗ trợ ảnh. Câu hỏi tối đa 16.000 ký tự.'}</p>
+      <p className="meeting-caption">{sending ? 'Đang chờ câu trả lời. Meeting vẫn thu âm.' : 'Chụp màn hình chứa overlay, không gửi ngay. Kiểm tra dữ liệu riêng tư trước khi Gửi. Ảnh chỉ đính kèm ở lượt này; cần model hỗ trợ ảnh. Câu hỏi tối đa 16.000 ký tự.'}</p>
       {error && <p className="meeting-error" role="alert">{error}</p>}
     </div>
     <footer><button type="button" onClick={() => void capture()} disabled={blocked}>{capturing ? 'Đang chụp…' : image ? 'Chụp lại' : 'Đính kèm screenshot'}</button>

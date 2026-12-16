@@ -47,12 +47,19 @@ test('stored meetings keep transcript, AI answers, model attribution and export 
     assert.match(markdown, /vibe-daily/)
     assert.match(markdown, /cx\/gpt-5\.5/)
 
-    assert.equal(await storage.clearAllMeetings(), true)
-    assert.equal((await storage.listMeetings()).length, 0)
-    // A late transcript/answer callback must not resurrect the deleted meeting.
-    await storage.appendUtterance(meta, { speaker: 'Others', text: 'late final', ts: 4000 })
-    await storage.appendAnswer(meta, { reply: 'late answer', kind: 'meeting', ts: 5000 })
-    assert.equal((await storage.listMeetings()).length, 0)
+    const clearing = storage.clearAllMeetings()
+    const next = await storage.createMeeting()
+    assert.equal(await clearing, true)
+    assert.equal(await storage.readMeeting(meta.id), null)
+    assert.equal((await storage.readMeeting(next.id)).meta.id, next.id)
+
+    // A late write or export must neither recreate the log nor report success.
+    await assert.rejects(storage.appendUtterance(meta, { speaker: 'Others', text: 'late final', ts: 4000 }), { code: 'ENOENT' })
+    await assert.rejects(storage.appendAnswer(meta, { reply: 'late answer', kind: 'meeting', ts: 5000 }), { code: 'ENOENT' })
+    await assert.rejects(storage.exportMarkdown(meta), { code: 'ENOENT' })
+    await storage.appendUtterance(next, { speaker: 'Others', text: 'active meeting remains readable', ts: 6000 })
+    assert.deepEqual((await storage.listMeetings()).map(meeting => meeting.id), [next.id])
+    assert.equal((await storage.readMeeting(next.id)).utterances.length, 1)
   } finally {
     await rm(root, { recursive: true, force: true })
     delete globalThis.__storageRoot

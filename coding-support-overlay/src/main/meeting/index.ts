@@ -18,13 +18,13 @@ let realtime: RealtimeSession | null = null
 let starting = false
 let stopping = false
 let version = 0
-let replyTask: Promise<unknown> | null = null
-let replyToken = 0
 let getWin: () => BrowserWindow | null = () => null
 
 function send(channel: string, payload: unknown): void {
   const window = getWin()
-  if (window && !window.isDestroyed()) window.webContents.send(channel, payload)
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed() && !window.webContents.isCrashed()) {
+    window.webContents.send(channel, payload)
+  }
 }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
@@ -122,15 +122,6 @@ export async function stopMeeting(meetingId?: string) {
   stopping = true
   version++
   replies.cancel()
-  if (replyTask) {
-    // A reply stuck in preparation must not block Stop indefinitely. The late
-    // request re-checks closed state before sending, and storage serializes
-    // append/export/delete.
-    await Promise.race([
-      replyTask.catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 1500))
-    ])
-  }
   clearMeetingImages()
   const state = current
   try {
@@ -151,6 +142,9 @@ export async function stopMeeting(meetingId?: string) {
     if (current === state) current = null
     stopSttServer()
     const exportPath = await exportMarkdown(state.meta)
+    if (state.answerSaveFailed) {
+      return { ok: false, error: 'Đã lưu transcript, nhưng một số câu trả lời không ghi được vào lịch sử.', exportPath, meetingId: state.meta.id }
+    }
     return { ok: true, exportPath, meetingId: state.meta.id }
   } catch (error) {
     stopMeetingCapture()
@@ -172,15 +166,7 @@ export function registerMeetingHandlers(getWindow: () => BrowserWindow | null): 
     get stopping() { return stopping },
     get audio() { return audio },
     start: startMeeting, stop: stopMeeting,
-    requestHint: (input?: unknown) => {
-      const token = ++replyToken
-      const task = replies.request(input)
-      const tracked = task.catch(() => {}).finally(() => {
-        if (replyToken === token) replyTask = null
-      })
-      replyTask = tracked
-      return task
-    },
+    requestHint: replies.request,
     stopCapture: stopMeetingCapture, cancelHint: replies.cancel, send
   })
 }

@@ -82,7 +82,8 @@ export function registerMeetingIpc(getWindow: () => BrowserWindow | null, runtim
     runtime.cancelHint('meeting-user-cancelled')
     return { ok: true }
   })
-  ipcMain.handle('meeting:request-hint', (event, prompt?: unknown) => isOwner(event) ? runtime.requestHint(prompt) : { ok: false })
+  ipcMain.handle('meeting:request-hint', (event, prompt?: unknown) => isOwner(event) && !runtime.stopping
+    ? runtime.requestHint(prompt) : { ok: false, cancelled: true })
   ipcMain.handle('meeting:history', (event) => isOwner(event) ? listMeetings() : [])
   ipcMain.handle('meeting:read', (event, id: string) => isOwner(event) ? readMeeting(id) : null)
   ipcMain.handle('meeting:delete', (event, id: string) => {

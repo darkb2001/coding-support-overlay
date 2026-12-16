@@ -18,7 +18,7 @@ export async function loadBridgeRuntime(temp, config) {
         export const workspace={getConfiguration:()=>({get:key=>globalThis.__syntheticBridgeConfig[key],update:async(key,value)=>{if(!globalThis.__syntheticBridgeAllowSettingsWrites)throw Error('No settings writes in tests');globalThis.__syntheticBridgeConfig[key]=value}}),asRelativePath:()=>globalThis.__syntheticEditor?.document?.relativePath??'src/context.ts'};
         export const window={setStatusBarMessage(){},showWarningMessage(){},showErrorMessage(){},get activeTextEditor(){return globalThis.__syntheticEditor}};
         export const languages={getDiagnostics:()=>globalThis.__syntheticDiagnostics??[]};
-        export class Range{constructor(a,b,c,d){this.start={line:a};this.end={line:c}}}
+        export class Range{constructor(a,b,c,d){this.start={line:a,character:b};this.end={line:c,character:d}}}
         export const ConfigurationTarget={Global:1,Workspace:2,WorkspaceFolder:3};
         export const DiagnosticSeverity={Error:0,Warning:1,Information:2,Hint:3};
       ` }))

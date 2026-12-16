@@ -356,6 +356,13 @@ function createWindow(): void {
     }
     endAnnotationMode()
     isProcessing = false
+    if (meetingActive()) {
+      // The recorder in the renderer is gone. Drain the main process audio and
+      // save the meeting so a crashed renderer cannot leave an orphan session.
+      void stopMeeting().then((result) => {
+        if (!result.ok) console.error('[Lifecycle] Could not finish Meeting after renderer exit', result.error)
+      })
+    }
   })
   window.once('ready-to-show', () => {
     if (window.isDestroyed()) return

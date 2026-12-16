@@ -39,8 +39,9 @@ alias interview="$HOME/Documents/AI-Support-Coding/coding-support-overlay/script
 
 - `start`: kiểm tra dependencies, `.env`, Bridge `:3799`; chặn chạy trùng; chạy foreground
   (Ctrl+C thoát sạch) hoặc `--bg` để chạy nền có log.
-- `stop`: gửi SIGTERM để app lưu transcript/thoát sạch; chờ tối đa ~12s rồi mới SIGKILL;
-  dọn dev server `:5173` và `bin/system-audio-capture` còn sót. **Không tắt Cursor Bridge `:3799`**.
+- `stop`: gửi SIGTERM để app lưu transcript và thoát. Nếu sau khoảng 12 giây
+  overlay vẫn chạy, lệnh báo lỗi và giữ các tiến trình để phiên tiếp tục lưu.
+  Khi overlay đã thoát, script dọn dev server `:5173` và audio helper còn sót.
 - `restart` = `stop` rồi `start`, tránh lỗi cổng `:5173` còn bị giữ.
 - `status`: báo overlay, cổng dev, Bridge `:3799` (provider/model/verified), `.env` và bản build.
 

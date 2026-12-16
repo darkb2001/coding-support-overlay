@@ -139,7 +139,8 @@ export async function generateReplyHint(
   language: MeetingLanguage = 'auto',
   preflightToken?: string,
   onPreview?: (reply: string) => void,
-  interaction: ReplyInteraction = {}
+  interaction: ReplyInteraction = {},
+  onActivity?: () => void
 ): Promise<ReplyHintResult> {
   if (!interaction.question && !interaction.imagePath && !recent.some((u) => u.speaker === 'Others')) return { reply: '' }
   let buffer = ''
@@ -151,6 +152,10 @@ export async function generateReplyHint(
     coding ? CODING_SYSTEM_PROMPT : buildContextPrompt(userPrompt), {
     onChunk: (text) => {
       buffer += text
+      // Any upstream chunk means the provider is still making progress, even
+      // when the reply text cannot be decoded into a UI preview yet (for
+      // example JSON fields before "reply" or a split escape sequence).
+      onActivity?.()
       if (onPreview && !signal?.aborted && Date.now() - lastPreviewAt >= 80) {
         const preview = parseReplyPreview(buffer)
         if (preview) { lastPreviewAt = Date.now(); onPreview(preview) }

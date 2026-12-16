@@ -149,6 +149,34 @@ test('streaming previews extend the Answer deadline so a long active answer is n
   assert.equal(replies.at(-1).reply, 'Completed after streaming longer than the timeout window')
 })
 
+test('raw stream activity without a decodable preview still extends the deadline', async () => {
+  const f = fixture([{ speaker: 'Others', text: 'Long answer?', ts: 1 }], { preparing: 200, answer: 30, manual: 200 })
+  globalThis.__replyTest.generate = async args => {
+    for (let i = 0; i < 6; i++) {
+      await new Promise(resolve => setTimeout(resolve, 15))
+      args[9]() // raw chunk arrived, but no UI preview could be decoded yet
+    }
+    return { reply: 'Completed after raw stream activity' }
+  }
+  const result = await f.handler.request(f.input)
+  assert.equal(result.ok, true)
+  const replies = f.events.filter(([name]) => name === 'meeting:reply-hint').map(([, payload]) => payload)
+  assert.equal(replies.at(-1).reply, 'Completed after raw stream activity')
+})
+
+test('timeout reports incomplete answer when raw chunks arrived without preview', async () => {
+  const f = fixture([], { preparing: 200, answer: 30, manual: 200 })
+  globalThis.__replyTest.generate = args => {
+    args[9]()
+    return new Promise((_, reject) => args[2].addEventListener('abort', () => reject(Error('aborted')), { once: true }))
+  }
+  const result = await f.handler.request({ ...f.input, question: 'Explain this code' })
+  assert.equal(result.code, 'MEETING_REPLY_TIMEOUT')
+  assert.equal(result.receivedPreview, false)
+  assert.match(result.error, /chưa hoàn tất câu trả lời/)
+  assert.doesNotMatch(result.error, /chưa trả về nội dung/)
+})
+
 test('streaming previews keep the longer manual Chat/image generation budget', async () => {
   const f = fixture([], { preparing: 200, answer: 20, manual: 90 })
   globalThis.__replyTest.generate = async args => {

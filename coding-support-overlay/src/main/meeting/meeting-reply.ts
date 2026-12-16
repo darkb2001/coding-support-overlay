@@ -37,6 +37,7 @@ export function createMeetingReplyHandler(runtime: Runtime,
       active = controller
       const started = Date.now()
       let phase: 'preparing' | 'generating' = 'preparing', budgetMs = timeouts.preparing, receivedPreview = false
+      let receivedActivity = false
       let modelAtStart: string | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       const arm = (next: typeof phase, ms: number) => {
@@ -82,14 +83,19 @@ export function createMeetingReplyHandler(runtime: Runtime,
           tokenAtStart, (reply) => {
             if (runtime.current === state && !controller.signal.aborted) {
               receivedPreview = true
-              // Streaming is active: the deadline is now an inactivity deadline,
-              // not a total cap on a long answer (long sessions/prompts can stream
-              // beyond the initial budget while still making progress).
               arm('generating', generationBudget)
               runtime.send('meeting:reply-hint', { reply, model: modelAtStart, question, partial: true })
             }
           }, { coding, question: manual ? question : '', imagePath,
-            history: coding ? (settings.imageId ? [] : state.codingHistory) : state.chatHistory }))
+            history: coding ? (settings.imageId ? [] : state.codingHistory) : state.chatHistory }, () => {
+            if (runtime.current === state && !controller.signal.aborted) {
+              // Streaming is active: the deadline is an inactivity deadline,
+              // not a total cap on a long answer. Reset it on every raw chunk,
+              // even if the reply text is not preview-decodable yet.
+              receivedActivity = true
+              arm('generating', generationBudget)
+            }
+          }))
         if (controller.signal.aborted) throw new Error('Aborted')
         if (runtime.current !== state || state.closed) return { ok: false, cancelled: true }
         if (!res.reply.trim()) return { ok: false, error: 'AI không trả về gợi ý hợp lệ.' }
@@ -116,7 +122,7 @@ export function createMeetingReplyHandler(runtime: Runtime,
         const detail = timedOut ? (phase === 'preparing'
           ? (coding ? `Quá ${seconds} giây khi chuẩn bị ảnh/kết nối Bridge; chưa gọi AI.`
             : `Quá ${seconds} giây khi chuẩn bị/chốt transcript; chưa gọi AI. Kiểm tra trạng thái STT.`)
-          : `Model ${modelAtStart ?? ''} ${receivedPreview ? 'chưa hoàn tất câu trả lời' : 'chưa trả về nội dung trả lời'} sau ${seconds} giây chờ AI. Đã hủy yêu cầu; không tự gửi lại. Giữ ảnh/câu hỏi để bạn thử lại nếu muốn.`)
+          : `Model ${modelAtStart ?? ''} ${receivedPreview || receivedActivity ? 'chưa hoàn tất câu trả lời' : 'chưa trả về nội dung trả lời'} sau ${seconds} giây chờ AI. Đã hủy yêu cầu; không tự gửi lại. Giữ ảnh/câu hỏi để bạn thử lại nếu muốn.`)
           : error instanceof Error ? error.message : String(error)
         runtime.send('meeting:error', detail)
         return { ok: false, error: detail, ...(timedOut ? { code: 'MEETING_REPLY_TIMEOUT', stage: phase,

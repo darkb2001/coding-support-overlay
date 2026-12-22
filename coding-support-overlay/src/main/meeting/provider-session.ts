@@ -1,13 +1,14 @@
 import type { MeetingModelSelection } from '../../shared/meeting-prompt'
+import { bridgeAuthHeaders } from '../cursor-agent'
 
 async function bridgeRequest(path: string, input?: unknown): Promise<any> {
   const response = await fetch(`http://127.0.0.1:3799/meeting/${path}`, {
     method: input === undefined ? 'GET' : 'POST',
-    headers: input === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: input === undefined ? bridgeAuthHeaders() : bridgeAuthHeaders({ 'Content-Type': 'application/json' }),
     body: input === undefined ? undefined : JSON.stringify(input),
     signal: AbortSignal.timeout(25000)
   })
-  if (!response.ok) throw new Error(`Bridge chưa hỗ trợ chuẩn bị phiên (${response.status}). Cài Bridge 1.0.8 và reload Cursor.`)
+  if (!response.ok) throw new Error(`Bridge chưa hỗ trợ chuẩn bị phiên (${response.status}). Cài Bridge 1.0.14 và reload Cursor.`)
   const data = await response.json() as { ok: boolean; error?: string }
   if (!data.ok) throw new Error(data.error || 'Không xác minh được kết nối AI.')
   return data

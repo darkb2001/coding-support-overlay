@@ -62,10 +62,13 @@ test('real Bridge HTTP: verified model + context + PNG reach provider; text foll
     assert.equal(sent.messages[1].content[0].image_url.url, `data:image/png;base64,${png.toString('base64')}`)
     assert.equal(sent.messages[1].content[1].text, 'Explain the attached code')
     const cachedSession = { id: session.id, preflightToken: tested.token }
-    const followup = await post('/ask', { question: 'Optimize it', meetingSession: cachedSession })
+    const followup = await post('/ask', { question: 'Optimize it', meetingSession: cachedSession,
+      history: [{ role: 'user', content: 'PRIVATE_HISTORY_MUST_NOT_REACH_MEETING' }] })
     assert.equal(followup.status, 200); await followup.text()
     assert.equal(requests.at(-1).messages[0].content, session.context)
     assert.equal(typeof requests.at(-1).messages[1].content, 'string', 'No implicit image replay')
+    assert.equal(requests.at(-1).messages.length, 2, 'Meeting keeps server-side context and ignores coding history')
+    assert.equal(JSON.stringify(requests.at(-1)).includes('PRIVATE_HISTORY_MUST_NOT_REACH_MEETING'), false)
     const count = requests.length
     config.visionSupported = false
     assert.equal((await post('/ask', { question: 'Image', imagePath, meetingSession: cachedSession })).status, 400)

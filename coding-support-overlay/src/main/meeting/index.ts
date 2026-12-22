@@ -22,7 +22,9 @@ let getWin: () => BrowserWindow | null = () => null
 
 function send(channel: string, payload: unknown): void {
   const window = getWin()
-  if (window && !window.isDestroyed()) window.webContents.send(channel, payload)
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed() && !window.webContents.isCrashed()) {
+    window.webContents.send(channel, payload)
+  }
 }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
@@ -31,6 +33,12 @@ const replies = createMeetingReplyHandler({
 })
 
 // Synchronous shutdown for closing the window/quitting; suppress late STT/AI results.
+// Used by the overlay close guard: closing the window must never leave a live
+// meeting recording invisibly in the background.
+export function meetingActive(): boolean {
+  return !!current || starting || stopping
+}
+
 export function stopMeetingCapture(): void {
   version++
   replies.cancel()
@@ -134,6 +142,9 @@ export async function stopMeeting(meetingId?: string) {
     if (current === state) current = null
     stopSttServer()
     const exportPath = await exportMarkdown(state.meta)
+    if (state.answerSaveFailed) {
+      return { ok: false, error: 'Đã lưu transcript, nhưng một số câu trả lời không ghi được vào lịch sử.', exportPath, meetingId: state.meta.id }
+    }
     return { ok: true, exportPath, meetingId: state.meta.id }
   } catch (error) {
     stopMeetingCapture()
@@ -151,9 +162,11 @@ export function registerMeetingHandlers(getWindow: () => BrowserWindow | null): 
   registerMeetingIpc(getWindow, {
     get current() { return current },
     get realtime() { return realtime },
+    get starting() { return starting },
     get stopping() { return stopping },
     get audio() { return audio },
-    start: startMeeting, stop: stopMeeting, requestHint: replies.request,
+    start: startMeeting, stop: stopMeeting,
+    requestHint: replies.request,
     stopCapture: stopMeetingCapture, cancelHint: replies.cancel, send
   })
 }

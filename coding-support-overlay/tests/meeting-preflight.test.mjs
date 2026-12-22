@@ -14,6 +14,7 @@ function moduleUrl(file, replacements = []) {
   return `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
 }
 const catalogUrl = moduleUrl('../../cursor-extension/src/provider-catalog.ts')
+const bridgeAuthUrl = `data:text/javascript,${encodeURIComponent('export const bridgeAuthHeaders=(headers={})=>headers')}`
 const { listProviderModels, probeStreamingModel } = await import(catalogUrl)
 const { MeetingPreflightStore, handleMeetingPreflight } = await import(moduleUrl('../../cursor-extension/src/meeting-preflight.ts', [
   ["'./provider-catalog'", JSON.stringify(catalogUrl)]
@@ -113,6 +114,7 @@ test('real setup HTTP flow unlocks only a successful test and main-process start
   assert.ok(passed.token && Number.isFinite(passed.latencyMs))
   assert.deepEqual(await call('validate', { token: passed.token }), { ok: true, model: 'route/quality' })
   const { requireMeetingSelection } = await import(moduleUrl('../src/main/meeting/provider-session.ts', [
+    ["'../cursor-agent'", JSON.stringify(bridgeAuthUrl)],
     ['http://127.0.0.1:3799/meeting/', `${base}/meeting/`]
   ]))
   await assert.rejects(requireMeetingSelection(null), /Test Connection/)
@@ -125,6 +127,7 @@ test('live model switch validates the ticket, preserves context and aborts only 
   const store = new MeetingPreflightStore()
   const base = await listen(t, (req, res) => handleMeetingPreflight(req, res, f.config, store))
   const { switchMeetingModel } = await import(moduleUrl('../src/main/meeting/provider-session.ts', [
+    ["'../cursor-agent'", JSON.stringify(bridgeAuthUrl)],
     ['http://127.0.0.1:3799/meeting/', `${base}/meeting/`]
   ]))
   const old = { token: store.issue('route/fast', f.config), model: 'route/fast' }
@@ -162,6 +165,7 @@ test('late model validation cannot modify a stopped/replaced session and latest 
   })
   t.after(() => gates.forEach((release) => release()))
   const { switchMeetingModel } = await import(moduleUrl('../src/main/meeting/provider-session.ts', [
+    ["'../cursor-agent'", JSON.stringify(bridgeAuthUrl)],
     ['http://127.0.0.1:3799/meeting/', `${base}/meeting/`]
   ]))
   const old = { token: store.issue('route/fast', f.config), model: 'route/fast' }

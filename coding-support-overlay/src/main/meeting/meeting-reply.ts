@@ -2,6 +2,7 @@ import { checkBridge } from '../cursor-agent'
 import { normalizeMeetingQuestion } from '../../shared/meeting-prompt'
 import { generateReplyHint } from './suggester'
 import { withMeetingImage } from './meeting-media'
+import { appendAnswer } from './storage'
 import type { MeetingSession } from './meeting-session'
 import type { RealtimeSession } from './realtime-session'
 import type { SystemAudioHandle } from './system-audio'
@@ -13,7 +14,7 @@ interface Runtime {
   send: (channel: string, data: unknown) => void
 }
 
-export const MEETING_REPLY_TIMEOUTS = { preparing: 60000, answer: 60000, manual: 180000 } as const
+export const MEETING_REPLY_TIMEOUTS = { preparing: 60000, answer: 90000, manual: 180000 } as const
 
 export function createMeetingReplyHandler(runtime: Runtime,
   timeouts: { preparing: number; answer: number; manual: number } = MEETING_REPLY_TIMEOUTS) {
@@ -36,6 +37,8 @@ export function createMeetingReplyHandler(runtime: Runtime,
       active = controller
       const started = Date.now()
       let phase: 'preparing' | 'generating' = 'preparing', budgetMs = timeouts.preparing, receivedPreview = false
+      let receivedActivity = false
+      let modelAtStart: string | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       const arm = (next: typeof phase, ms: number) => {
         clearTimeout(timer)
@@ -48,7 +51,7 @@ export function createMeetingReplyHandler(runtime: Runtime,
         if (settings.imageId) {
           const bridge = await checkBridge()
           if (!bridge.ok) throw new Error('Không kiểm tra được Bridge. Kiểm tra Cursor Bridge rồi thử lại; chưa gửi ảnh.')
-          if (!bridge.meetingImages) throw new Error('Bridge chưa hỗ trợ ảnh trong Meeting. Cài coding-support-bridge-1.0.10.vsix rồi Reload Window trong Cursor.')
+          if (!bridge.meetingImages) throw new Error('Bridge chưa hỗ trợ ảnh trong Meeting. Cài coding-support-bridge-1.0.14.vsix rồi Reload Window trong Cursor.')
           if (!bridge.visionSupported) throw new Error('Vision đang tắt. Dùng model hỗ trợ ảnh và bật Vision Supported trong cấu hình Bridge; không tự chuyển model.')
         }
         if (controller.signal.aborted) throw new Error('Đã hủy yêu cầu.')
@@ -66,23 +69,50 @@ export function createMeetingReplyHandler(runtime: Runtime,
           ? 'Analyze the attached coding problem/code. Explain the solution or fix, complexity and edge cases.'
           : 'Phân tích đề bài/code trong ảnh. Giải thích hướng giải hoặc cách sửa, độ phức tạp và edge cases.')
           : context.filter((u) => u.speaker === 'Others').at(-1)?.text ?? '')
-        arm('generating', manual ? timeouts.manual : timeouts.answer)
+        const generationBudget = manual ? timeouts.manual : timeouts.answer
+        arm('generating', generationBudget)
+        // Pin attribution to the model that actually starts this request; a
+        // live model switch cancels the hint but must not relabel a late answer.
+        // The Bridge pins Meeting requests (images included) to the model tested
+        // in preflight, so that is the model that actually answers.
+        modelAtStart = state.modelSelection?.model
+        const tokenAtStart = state.modelSelection?.token
         const res = await withMeetingImage(state.meta.id, settings.imageId, imagePath => generateReplyHint(
           context, coding ? '' : state.memorySummary(), controller.signal, coding ? '' : settings.brief,
           coding ? '' : settings.responseFormat, state.language,
-          state.modelSelection?.token, (reply) => {
+          tokenAtStart, (reply) => {
             if (runtime.current === state && !controller.signal.aborted) {
               receivedPreview = true
-              runtime.send('meeting:reply-hint', { reply, model: state.modelSelection?.model, question, partial: true })
+              runtime.send('meeting:reply-hint', { reply, model: modelAtStart, question, partial: true })
             }
           }, { coding, question: manual ? question : '', imagePath,
-            history: coding ? (settings.imageId ? [] : state.codingHistory) : state.chatHistory }))
+            history: coding ? (settings.imageId ? [] : state.codingHistory) : state.chatHistory }, () => {
+            if (runtime.current === state && !controller.signal.aborted) {
+              // Streaming is active: the deadline is an inactivity deadline,
+              // not a total cap on a long answer. Reset it on every raw chunk,
+              // even if the reply text is not preview-decodable yet.
+              receivedActivity = true
+              arm('generating', generationBudget)
+            }
+          }))
         if (controller.signal.aborted) throw new Error('Aborted')
         if (runtime.current !== state || state.closed) return { ok: false, cancelled: true }
         if (!res.reply.trim()) return { ok: false, error: 'AI không trả về gợi ý hợp lệ.' }
         if (coding) state.rememberReply(question, res.reply, 'coding', !!settings.imageId)
         else state.rememberReply(question, res.reply)
-        runtime.send('meeting:reply-hint', { reply: res.reply, model: state.modelSelection?.model, question })
+        // Queue the write before publishing the final. Stop's export uses the
+        // same storage queue, and the next request need not wait for disk I/O.
+        void appendAnswer(state.meta, {
+          question,
+          reply: res.reply,
+          model: modelAtStart,
+          kind: coding ? 'coding' : 'meeting',
+          ts: Date.now()
+        }).catch(() => {
+          state.answerSaveFailed = true
+          if (runtime.current === state && !state.closed) runtime.send('meeting:error', 'Câu trả lời đã hiển thị nhưng chưa lưu được vào lịch sử Meeting.')
+        })
+        runtime.send('meeting:reply-hint', { reply: res.reply, model: modelAtStart, question })
         return { ok: true }
       } catch (error) {
         if ((controller.signal.aborted && controller.signal.reason !== 'meeting-timeout') || runtime.current !== state || state.closed) {
@@ -93,9 +123,8 @@ export function createMeetingReplyHandler(runtime: Runtime,
         const detail = timedOut ? (phase === 'preparing'
           ? (coding ? `Quá ${seconds} giây khi chuẩn bị ảnh/kết nối Bridge; chưa gọi AI.`
             : `Quá ${seconds} giây khi chuẩn bị/chốt transcript; chưa gọi AI. Kiểm tra trạng thái STT.`)
-          : `Model ${state.modelSelection?.model ?? ''} ${receivedPreview ? 'chưa hoàn tất câu trả lời' : 'chưa trả về nội dung trả lời'} sau ${seconds} giây chờ AI. Đã hủy yêu cầu; không tự gửi lại. Giữ ảnh/câu hỏi để bạn thử lại nếu muốn.`)
+          : `Model ${modelAtStart ?? ''} ${receivedPreview || receivedActivity ? 'chưa hoàn tất câu trả lời' : 'chưa trả về nội dung trả lời'} sau ${seconds} giây chờ AI. Đã hủy yêu cầu; không tự gửi lại. Giữ ảnh/câu hỏi để bạn thử lại nếu muốn.`)
           : error instanceof Error ? error.message : String(error)
-        runtime.send('meeting:error', detail)
         return { ok: false, error: detail, ...(timedOut ? { code: 'MEETING_REPLY_TIMEOUT', stage: phase,
           timeoutMs: budgetMs, elapsedMs: Date.now() - started, receivedPreview } : {}) }
       } finally {

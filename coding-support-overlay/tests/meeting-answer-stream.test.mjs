@@ -40,6 +40,20 @@ test('decoded reply text arrives before generation completes; aborted preview ca
   } finally { delete globalThis.__answerFragments }
 })
 
+test('raw chunk activity fires before any reply text is decodable for preview', async () => {
+  const activity = []
+  const turns = [{ speaker: 'Others', text: 'Question?', ts: 1 }]
+  try {
+    // JSON fields before "reply" intentionally produce no preview until later.
+    globalThis.__answerFragments = ['{"detected_language":"vi","rep', 'ly":"Xin chào', '"}']
+    const result = await generateReplyHint(turns, '', undefined, '', '', 'vi', undefined, undefined, {}, () => {
+      activity.push(Date.now())
+    })
+    assert.equal(result.reply, 'Xin chào')
+    assert.equal(activity.length, 3)
+  } finally { delete globalThis.__answerFragments }
+})
+
 test('assembled long questions retain their final qualifier; compact memory includes opening and latest facts', () => {
   const question = 'Question '.repeat(170) + 'IMPORTANT FINAL QUALIFIER?'
   const summary = 'OPENING FACT ' + '.'.repeat(3000) + 'LATEST FACT: chưa từng dùng Kubernetes.'

@@ -29,9 +29,10 @@ for (const provider of ['openai', 'gemini']) {
           callback(response)
           const event = provider === 'openai' ? { choices: [{ delta: { content: expected } }] }
             : { candidates: [{ content: { parts: [{ text: expected }] } }] }
-          const payload = Buffer.from(`data: ${JSON.stringify(event)}\n\n${provider === 'openai' ? 'data: [DONE]\n\n' : ''}`)
+          const malformed = 'data: null\n\ndata: {"candidates":[{"content":{"parts":{}}}]}\n\n'
+          const payload = Buffer.from(`${malformed}data: ${JSON.stringify(event)}\n\n${provider === 'openai' ? 'data: [DONE]\n\n' : ''}`)
           for (const byte of payload) response.write(Buffer.from([byte]))
-          response.end()
+          if (provider === 'gemini') response.end()
         })
         return request
       }
@@ -48,6 +49,14 @@ for (const provider of ['openai', 'gemini']) {
         await testProviderTransports.callGemini(config, 'Synthetic coding task', image, text => chunks.push(text), 'Coding-only context')
         assert.equal(JSON.parse(body).contents[0].parts[0].inlineData.data, png.toString('base64'))
         assert.ok(options.path.includes('/models/selected-test-model:streamGenerateContent'))
+        body = ''
+        await testProviderTransports.callGemini(config, 'Follow-up task', null, () => {}, undefined, undefined,
+          [{ role: 'user', content: 'previous turn' }, { role: 'assistant', content: 'previous answer' }])
+        const sent = JSON.parse(body)
+        assert.deepEqual(sent.contents.map(part => part.role), ['user', 'model', 'user'])
+        assert.equal(sent.contents[1].parts[0].text, 'previous answer')
+        assert.equal(sent.generationConfig.maxOutputTokens, 4096)
+        assert.match(sent.systemInstruction.parts[0].text, /coding and debugging assistant/)
       }
       assert.equal(chunks.join(''), expected)
       assert.equal(chunks.join('').includes('\uFFFD'), false)

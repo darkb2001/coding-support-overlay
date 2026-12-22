@@ -11,7 +11,7 @@ export function MeetingLanguageField({ language, disabled, onChange }: {
   return <label className="meeting-language">
     <span>Ngôn ngữ <small>· input / output</small></span>
     <select className="meeting-field" aria-label="Ngôn ngữ input / output" value={language} disabled={disabled}
-      title="Enhanced: chọn ngôn ngữ nghe và trả lời. Đổi ngay trong phiên, giữ transcript/context; đợi thông báo sẵn sàng trước khi nói tiếp. Melia tuỳ chọn vẫn nghe đa ngôn ngữ."
+      title="Enhanced: chọn ngôn ngữ nghe và trả lời + English IT vocabulary. Melia 1 tuỳ chọn nghe Việt–Anh đa ngôn ngữ nhưng không hỗ trợ custom vocabulary. Đổi ngay trong phiên, giữ transcript/context; đợi thông báo sẵn sàng trước khi nói tiếp."
       onChange={(event) => onChange(event.target.value as MeetingLanguage)}
       onMouseDown={() => { void window.api.toggleFocusable(true) }} onFocus={() => { void window.api.toggleFocusable(true) }} onBlur={() => { void window.api.toggleFocusable(false) }}>
       <option value="vi">Tiếng Việt</option><option value="en">English</option>
@@ -51,7 +51,7 @@ export default function MeetingSetup({ prompt, language, prepared, busy, status,
           <MeetingDetails value={prompt.value} onChange={prompt.onChange} disabled={prompt.disabled} />
         </> : <>
           <p className="meeting-intro">Model, ngôn ngữ và cách trả lời bạn chọn được ghi nhớ cho lần sau.</p>
-          <div className="meeting-preference-row"><div><h4>Ngôn ngữ</h4><p>Enhanced: chọn ngôn ngữ nghe và trả lời, đổi được trong phiên</p></div><MeetingLanguageField language={language} disabled={busy} onChange={onLanguage} /></div>
+          <div className="meeting-preference-row"><div><h4>Ngôn ngữ</h4><p>Enhanced: chọn vi/en + English IT vocabulary; Melia 1: auto Việt–Anh, không có custom vocabulary</p></div><MeetingLanguageField language={language} disabled={busy} onChange={onLanguage} /></div>
           <MeetingPreparation onReady={onReady} disabled={busy} verifiedModel={prepared?.model} />
           <MeetingPrompt {...prompt} mode="format" />
           <div className="meeting-notice"><OverlayIcon name="mic" size={16} /><p>Bắt đầu sẽ thu mic và system audio. Speechmatics mặc định gửi cả hai nguồn lên cloud (2 phiên realtime); cần key trong .env và quyền macOS. Local chỉ khi chọn backend legacy. Chỉ tạo gợi ý khi bạn bấm Answer.</p></div>
